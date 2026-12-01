@@ -1,7 +1,7 @@
 # ACER_pH_DO
 Code repository for manuscript "Deoxygenation elicits greater change in Acropora cervicornis physiology and gene expression than acidification".
 
-Includes files for the Main Experiment (manipulative 10-day experiment) and the post-hoc Incubations on a subset of genotypes.
+Includes files for the Main Experiment (manipulative 10-day experiment) and the post-hoc Incubations on a subset of genotypes. Note that code files for the gene expression analyses can be found at: https://github.com/seabove7/Pezner_ACER_RNA
 
 Files for the Main Experiment include:
 -
