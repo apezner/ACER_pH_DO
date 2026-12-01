@@ -1,0 +1,1241 @@
+---
+title: "Incubation Data Analysis for 'Deoxygenation elicits greater change in Acropora cervicornis physiology and gene expression than acidification'"
+author: "Ariel Pezner"
+date: "2025-08-13"
+output: html_document
+---
+## Set Up
+
+**Noting that coral listed as Genotype D in the following data files is actually a clone of Genotype C (and is called Genotype C in the manuscript text)
+
+```{r Load functions and data files}
+
+## Load essential libraries
+  library(tidyverse);library(gsw);library(lubridate);library(patchwork);library(respirometry); library(dplyr);library(reshape2); library(drc);library(MetBrewer);library(ggplot2)
+
+## Load function to calculate DO saturation concentration (Based off Garcia and Gordon 1992)
+  source('~/Documents/Smithsonian/Code/SMS Hypoxia/calcDOatsat.R')
+
+## Load Chamber_ID file to be able to match information to specific chambers
+  chamberID = read.csv("~/Documents/Smithsonian/Data/ACER/pCrit/Chamber_IDs.csv")
+   
+   # Make all Times POSIXct format
+   chamberID$Start_Time = as.POSIXct(chamberID$Start_Time, format = "%m/%d/%Y %H:%M")
+   chamberID$End_Time = as.POSIXct(chamberID$End_Time, format = "%m/%d/%Y %H:%M")
+   chamberID$Date = as.POSIXct(chamberID$Date, format = "%m/%d/%y")
+   
+   # Make Genotype and Location factors
+   chamberID$Genotype = as.factor(chamberID$Genotype)
+   chamberID$Location = as.factor(chamberID$Location)
+
+```
+
+Chamber volume = 450 mL full 
+
+## 1) Load data, clean, and organize
+Need to:
+1) read in the HRC files (date, time, second, DO)
+2) filter each by specific start time, check, and then adjust seconds to start at 0
+3) convert % to mg O2/L, correct for blank + volume
+4) calculate VO2 over 5 min intervals
+5) Pick model to fit HRC
+6) Calculate regulation curve
+7) Extract Pcmax, Pmdr, Tpos
+
+```{r Ariel's version of data prep directly from FireSting TXT files}
+
+## 1A) Read in files from FireSting
+
+  # Make list with each channel separated
+    A = import_pyroscience_workbench(
+            "~/Documents/Smithsonian/Data/ACER/pCrit/Genotype A/2023-05-17_074505_ACER pcrit A geno/",
+            o2_unit = "percent_a.s.",
+            split_channels = T,
+            sal = 36.8
+            )
+
+    D = import_pyroscience_workbench(
+            "~/Documents/Smithsonian/Data/ACER/pCrit/Genotype D/2023-05-18_074637_ACER pcrit D Geno/",
+            o2_unit = "percent_a.s.",
+            split_channels = T,
+            sal = 36.8
+            )
+    
+    E = import_pyroscience_workbench(
+            "~/Documents/Smithsonian/Data/ACER/pCrit/Genotype E/2023-05-16_134756_ACER pcrit E geno/",
+            o2_unit = "percent_a.s.",
+            split_channels = T,
+            sal = 36.8
+            )
+    
+    F = import_pyroscience_workbench(
+            "~/Documents/Smithsonian/Data/ACER/pCrit/Genotype F/2023-05-18_163031_ACER pcrit F Geno/",
+            o2_unit = "percent_a.s.",
+            split_channels = T,
+            sal = 36.8
+            )
+
+  # Rename columns
+    # Make function to make this easier
+      renamecols = function(df) {
+                      # Rename all columns
+                      df = df %>% rename(any_of(c(Time_min = "DURATION",
+                                         Datetime = "TIME",
+                                         DO_per = "O2",
+                                         Sal = "SAL",
+                                         Temp = "TEMP")))
+                      
+                      # Remove STATUS column
+                      df = df %>% dplyr::select (-STATUS)
+                      
+                      # Change Datetime to posixCT
+                      df = df %>% mutate(Datetime = as.POSIXct(Datetime))}
+      
+      
+    # Apply function to all df in list
+      A = lapply(A, renamecols)
+      D = lapply(D, renamecols)
+      E = lapply(E, renamecols)
+      F = lapply(F, renamecols)
+
+    
+```
+
+
+```{r Add Identifying Info from chamberID}
+     
+## 1B) Add identifier columns from chamberID df for each coral
+
+    # Make function
+      addIDs = function(chamber, listname, genotype){
+        
+          # Extract Identifiers from chamberID based on input info
+            temp = chamberID %>% 
+                    filter(Chamber_ID == chamber & Genotype == genotype) %>% 
+                    summarize(Date = Date,
+                              Chamber_ID = Chamber_ID, 
+                              Coral_ID = Coral_ID,
+                              Genotype = Genotype,
+                              Location = Location,
+                              Vol_water_chamber_mL = Vol_water_chamber_mL,
+                              Coral_SA_cm2 = Coral_SA_cm2)
+            
+          # Add Identifiers to df
+            listname[[chamber]] = listname[[chamber]] %>% 
+                                    mutate(Date = rep(temp$Date),
+                                           Chamber_ID = rep(temp$Chamber_ID),
+                                           Coral_ID = rep(temp$Coral_ID), 
+                                           Genotype = rep(temp$Genotype),
+                                           Location = rep(temp$Location), 
+                                           Vol_water_chamber_mL = rep(temp$Vol_water_chamber_mL),
+                                           Coral_SA_cm2 = rep(temp$Coral_SA_cm2))
+            listname[[chamber]]
+                          
+      }
+      
+    # Apply function to each channel  
+      A[[1]] = addIDs(1, A, "A")
+      A[[2]] = addIDs(2, A, "A")
+      A[[3]] = addIDs(3, A, "A")
+      A[[4]] = addIDs(4, A, "A")
+      
+      D[[1]] = addIDs(1, D, "D")
+      D[[2]] = addIDs(2, D, "D")
+      D[[3]] = addIDs(3, D, "D")
+      D[[4]] = addIDs(4, D, "D")
+      
+      E[[1]] = addIDs(1, E, "E")
+      E[[2]] = addIDs(2, E, "E")
+      E[[3]] = addIDs(3, E, "E")
+      E[[4]] = addIDs(4, E, "E")
+      
+      F[[1]] = addIDs(1, F, "F")
+      F[[2]] = addIDs(2, F, "F")
+      F[[3]] = addIDs(3, F, "F")
+      F[[4]] = addIDs(4, F, "F")
+
+```
+
+
+## 2) Adjust start times and end times
+```{r Test if Recorded Start Times are Appropriate}
+
+## 2A) Make a function that helps to visualize where Start Time should be
+
+changestart = function(genotype, chamber, addsec, listname){
+            ## ID Start Time for Specific Chamber
+              start_time = chamberID$Start_Time[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber]
+           
+            ## Filter that chamber's df by the Start Time
+              temp =  listname[[chamber]] %>% filter(Datetime >= start_time + addsec)
+              
+            ## Plot before + after trimming to inspect
+              # Plot raw data (in black) and filtered data (in red) together
+                p =  ggplot() +
+                      geom_point(data = listname[[chamber]][1:3000,], aes(x = Datetime, y = DO_per), size = 0.1)+
+                      geom_point(data = temp[1:3000,], aes(x = Datetime, y = DO_per), size = 0.1, color = "red")  
+              
+              # Plot just filtered data on own scale to check line shape
+                p2 = ggplot() +
+                      geom_point(data = temp[1:3000,], aes(x = Datetime, y = DO_per), size = 0.1, color = "red")  
+            
+            ## Plot both plots together side by side
+              print(p + p2)
+              
+            ## Assign new start time and save in Start_Time_new column in chamberID df
+              chamberID$Start_Time_new[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber] = start_time + addsec
+              chamberID
+}
+
+## Go through each chamber and determine if recorded Start_Time needs adjustment via plots + save this new time as Start_Time_new
+    #(start with addsec = 0 just to see if the recorded Start_Time works, if not, slowly increase addsec variable until satisfied)
+
+  # Genotype A
+    chamberID = changestart("A", 1, 220, A)
+    chamberID = changestart("A", 2, 0, A)
+    chamberID = changestart("A", 3, 0, A)
+    chamberID = changestart("A", 4, 0, A)
+    
+  # Genotype D
+    chamberID = changestart("D", 1, 180, D)
+    chamberID = changestart("D", 2, 0, D)
+    chamberID = changestart("D", 3, 0, D)
+    chamberID = changestart("D", 4, 0, D)
+  
+  # Genotype E
+    chamberID = changestart("E", 1, 0, E)
+    chamberID = changestart("E", 2, 0, E)
+    chamberID = changestart("E", 3, 0, E)
+    chamberID = changestart("E", 4, 0, E)
+  
+  # Genotype F
+    chamberID = changestart("F", 1, 120, F)
+    chamberID = changestart("F", 2, 0, F)
+    chamberID = changestart("F", 3, 0, F)
+    chamberID = changestart("F", 4, 0, F)
+   
+## 2B) Make a function that helps to visualize where End Time should be
+
+changeend = function(genotype, chamber, subsec, listname){
+            ## ID End Time for Specific Chamber
+              end_time = chamberID$End_Time[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber]
+           
+            ## Filter that chamber's df by the End Time
+              temp =  listname[[chamber]] %>% filter(Datetime <= end_time - subsec)
+              
+            ## Plot before + after trimming to inspect
+              # Plot raw data (in black) and filtered data (in red) together
+                p =  ggplot() +
+                      geom_point(data = listname[[chamber]][nrow(listname[[chamber]])-2000:nrow(listname[[chamber]]),], aes(x = Datetime, y = DO_per), size = 0.1)+
+                      geom_point(data = temp[nrow(temp)-2000:nrow(temp),], aes(x = Datetime, y = DO_per), size = 0.1, color = "red")  
+              
+              # Plot just filtered data on own scale to check line shape
+                p2 = ggplot() +
+                      geom_point(data = temp[nrow(temp)-2000:nrow(temp),], aes(x = Datetime, y = DO_per), size = 0.1, color = "red")  
+            
+            ## Plot both plots together side by side
+              print(p + p2)
+              
+            ## Assign new end time and save in End_Time_new column in chamberID df
+              chamberID$End_Time_new[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber] = end_time + subsec
+              chamberID
+}
+
+## Go through each chamber and determine if recorded End_Time needs adjustment via plots + save this new time as End_Time_new
+    #(start with subsec = 0 just to see if the recorded End_Time works, if not, slowly increase subsec variable until satisfied)
+
+  # Genotype A
+    chamberID = changeend("A", 1, 0, A)
+    chamberID = changeend("A", 2, 0, A)
+    chamberID = changeend("A", 3, 0, A)
+    chamberID = changeend("A", 4, 0, A)
+    
+  # Genotype D
+    chamberID = changeend("D", 1, 0, D)
+    chamberID = changeend("D", 2, 0, D)
+    chamberID = changeend("D", 3, 0, D)
+    chamberID = changeend("D", 4, 0, D)
+  
+  # Genotype E
+    chamberID = changeend("E", 1, 0, E)
+    chamberID = changeend("E", 2, 0, E)
+    chamberID = changeend("E", 3, 0, E)
+    chamberID = changeend("E", 4, 0, E)
+  
+  # Genotype F
+    chamberID = changeend("F", 1, 0, F)
+    chamberID = changeend("F", 2, 0, F)
+    chamberID = changeend("F", 3, 0, F)
+    chamberID = changeend("F", 4, 0, F)
+       
+    
+## 2C) Filter FireSting data in the lists starting at Start_time_new
+
+  # Make function to filter the specific chamber in each list by the Start_Time_new in the chamberID df based on above
+    filterdata = function(genotype, chamber, listname){
+      
+        # Filter data based on Start_Time_new and End_Time_new
+          listname[[chamber]] = listname[[chamber]] %>% 
+                                  filter(Datetime >= chamberID$Start_Time_new[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber] & Datetime <= chamberID$End_Time_new[chamberID$Genotype == genotype & chamberID$Chamber_ID == chamber])
+
+        
+        # Print df within list  
+          listname[[chamber]]
+    
+    }
+    
+  # Genotype A 
+    A[[1]] = filterdata("A", 1, A)
+    A[[2]] = filterdata("A", 2, A)
+    A[[3]] = filterdata("A", 3, A)
+    A[[4]] = filterdata("A", 4, A)
+    
+  # Genotype D 
+    D[[1]] = filterdata("D", 1, D)
+    D[[2]] = filterdata("D", 2, D)
+    D[[3]] = filterdata("D", 3, D)
+    D[[4]] = filterdata("D", 4, D)
+    
+  # Genotype E
+    E[[1]] = filterdata("E", 1, E)
+    E[[2]] = filterdata("E", 2, E)
+    E[[3]] = filterdata("E", 3, E)
+    E[[4]] = filterdata("E", 4, E)
+    
+  # Genotype F
+    F[[1]] = filterdata("F", 1, F)
+    F[[2]] = filterdata("F", 2, F)
+    F[[3]] = filterdata("F", 3, F)
+    F[[4]] = filterdata("F", 4, F)  
+      
+    
+## 2C) Save plots of DO vs Time for each Chamber
+  
+  ## Run through data list and make plots of filtered DO_per vs Time + save to file  
+  
+  # Genotype A  
+      for (i in 1:length(A)) {
+        # Establish file name
+        file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Raw Data/A/",A[[i]]$Coral_ID[1], ".pdf", sep="")
+        pdf(file_name, width = 6, height = 4)
+        
+        # Plot data  
+         p = ggplot()+
+                 geom_point(data = A[[i]], aes(x = Datetime, y = DO_per), size = 0.2) +
+                 labs(x = "Datetime",  y = "DO (% sat)") +
+                 ggtitle(paste(A[[i]]$Coral_ID[1])) +
+                 theme_classic() +
+                 theme(axis.line = element_line(colour = "black"),
+                       panel.grid.major = element_blank(),
+                       panel.grid.minor = element_blank(),
+                       panel.border = element_blank(),
+                       panel.background = element_blank(),
+                       axis.text.x = element_text(colour="black"), 
+                       axis.text.y = element_text(colour="black"))
+         
+        print(p)
+        dev.off()
+      }
+    
+    # Genotype D 
+      for (i in 1:length(D)) {
+        # Establish file name
+        file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Raw Data/D/",D[[i]]$Coral_ID[1], ".pdf", sep="")
+        pdf(file_name, width = 6, height = 4)
+        
+        # Plot data  
+         p = ggplot()+
+                 geom_point(data = D[[i]], aes(x = Datetime, y = DO_per), size = 0.2) +
+                 labs(x = "Datetime",  y = "DO (% sat)") +
+                 ggtitle(paste(D[[i]]$Coral_ID[1])) +
+                 theme_classic() +
+                 theme(axis.line = element_line(colour = "black"),
+                       panel.grid.major = element_blank(),
+                       panel.grid.minor = element_blank(),
+                       panel.border = element_blank(),
+                       panel.background = element_blank(),
+                       axis.text.x = element_text(colour="black"), 
+                       axis.text.y = element_text(colour="black"))
+         
+        print(p)
+        dev.off()
+      } 
+    
+    # Genotype E
+      for (i in 1:length(E)) {
+        # Establish file name
+        file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Raw Data/E/",E[[i]]$Coral_ID[1], ".pdf", sep="")
+        pdf(file_name, width = 6, height = 4)
+        
+        # Plot data  
+         p = ggplot()+
+                 geom_point(data = E[[i]], aes(x = Datetime, y = DO_per), size = 0.2) +
+                 labs(x = "Datetime",  y = "DO (% sat)") +
+                 ggtitle(paste(E[[i]]$Coral_ID[1])) +
+                 theme_classic() +
+                 theme(axis.line = element_line(colour = "black"),
+                       panel.grid.major = element_blank(),
+                       panel.grid.minor = element_blank(),
+                       panel.border = element_blank(),
+                       panel.background = element_blank(),
+                       axis.text.x = element_text(colour="black"), 
+                       axis.text.y = element_text(colour="black"))
+         
+        print(p)
+        dev.off()
+      }   
+    
+    # Genotype F
+      for (i in 1:length(F)) {
+        # Establish file name
+        file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Raw Data/F/",F[[i]]$Coral_ID[1], ".pdf", sep="")
+        pdf(file_name, width = 6, height = 4)
+        
+        # Plot data  
+         p = ggplot()+
+                 geom_point(data = F[[i]], aes(x = Datetime, y = DO_per), size = 0.2) +
+                 labs(x = "Datetime",  y = "DO (% sat)") +
+                 ggtitle(paste(F[[i]]$Coral_ID[1])) +
+                 theme_classic() +
+                 theme(axis.line = element_line(colour = "black"),
+                       panel.grid.major = element_blank(),
+                       panel.grid.minor = element_blank(),
+                       panel.border = element_blank(),
+                       panel.background = element_blank(),
+                       axis.text.x = element_text(colour="black"), 
+                       axis.text.y = element_text(colour="black"))
+         
+        print(p)
+        dev.off()
+      }       
+    
+```
+
+
+```{r Adjust start time for duration calculations}
+## 2D) Next, adjust the time elapsed to start from new Start Time and add column where this is in minutes as well
+
+    # Make function to make this easier
+      fixtime = function(listname) {
+                      # Rename all columns
+                      listname = listname %>% mutate(Time_min = Time_min - min(Time_min),
+                                                     Time_sec = Time_min*60) }
+      
+    # Apply function to all df in list
+      A = lapply(A, fixtime)
+      D = lapply(D, fixtime)
+      E = lapply(E, fixtime)
+      F = lapply(F, fixtime)
+
+
+```
+
+## 3) Add DO in mg/L
+```{r Add DO in mg/L}
+
+## 3) Convert DO % saturation to mg/L given that T = 26C (compensation temp set on FireSting), S = 36.8
+
+  # Create function to calculate the DO concentration at 100 % saturation (solubility) and add new column calculating DO concentration in mg/L
+    addDOmgL = function(temp, sal, pres, lon, lat, listname){
+      
+      # First, calculate DO concentration at 100% saturation in mg/L
+        # Calculate DO concentration at 100% saturation (in µmol/kg)
+          DOatsat_umolkg = calcDOatsat_GG(temp, sal)
+      
+        # Convert DO concentration at 100% saturation from umol/kg to mg/L
+          # Calculate density
+            # Calculate absolute salinity
+              SA = gsw_SA_from_SP(sal, pres, lon, lat) # using GPS point near lab
+            # Calculate conservative T
+              CT = gsw_CT_from_t(SA, temp, pres)
+            # Calculate density (kg/m3)
+              dens = gsw_rho(SA, CT, pres)
+          # Convert mg/L to umol/kg
+            DOatsat_mgL = ((DOatsat_umolkg/(10^6))*31.98)*dens
+            
+      # Then, add column of DO concentration in mg/L to df within the named list
+          listname = listname %>% mutate(DO_mgL = DO_per*DOatsat_mgL/100)
+    }
+
+  # Apply function to all df in list
+      A = lapply(A, addDOmgL, temp = 26, sal = 36.8, pres = 1, lon = -80.310763, lat = 27.460078) 
+      D = lapply(D, addDOmgL, temp = 26, sal = 36.8, pres = 1, lon = -80.310763, lat = 27.460078) 
+      E = lapply(E, addDOmgL, temp = 26, sal = 36.8, pres = 1, lon = -80.310763, lat = 27.460078) 
+      F = lapply(F, addDOmgL, temp = 26, sal = 36.8, pres = 1, lon = -80.310763, lat = 27.460078) 
+
+
+```
+## 3.5) Calculate DO drawdown in blanks
+
+
+```{r Find delta O2 for blank chambers - A1}
+
+# ### Calculate a mean VO2 rate for the blanks such that:
+#   
+#   # VO2 = -[ (DO_mgL_last30sec - DO_mgL_first30sec) / (Time_hr_end) ] * Vol_water_L   (mg O2 / hr)
+# 
+
+
+### Create function that calculates VO2 every x seconds and then finds average VO2 rate across entire blank to use later for corrections of coral incubations
+  
+  calc_VO2_blank = function(int, listname){ 
+        
+        # Make temporary df with data of interest
+          temp = listname[[1]]
+          
+        # Set the interval and maximum time
+          interval = int  # in seconds
+          max_time = max(temp$Time_sec)
+    
+        # Generate a sequence of target time points at 300-second intervals
+          target_intervals = seq(0, max_time, by = interval)
+    
+        # Find the closest row to each target time point and make new dataframe with the sub-sampled data
+          df_sub = do.call(rbind, lapply(target_intervals, function(target) {
+                              temp[which.min(abs(temp$Time_sec - target)), ]}))
+          
+      ## Now use sub-sampled data to calculate VO2 (rate of change in O2) such that 
+        #   
+        #     VO2 = [ (DO_mgL_i+1 - DO_mgL_i) / (Time_hr_i+1 - Time_hr_i) ] * Vol_water_L   (mg O2 / hr)
+        #  
+        #
+          
+          # Extract volume of water in chamber from df_sub (change to L instead of mL)
+            vol_L = df_sub$Vol_water_chamber_mL[1]/1000
+          
+          # Calculate VO2 rate ('-' in front of diff function returns a positive uptake rate)
+            hrc = df_sub %>% 
+                    mutate(VO2 = c(NA, (-diff(DO_mgL)/diff(Time_sec/60/60)*vol_L))) # first value is NA bc no prior data to calculate rate with
+            
+          # Now find mean VO2 across entire blank duration to use later
+            VO2_mean = mean(hrc$VO2, na.rm = T)
+            
+            
+  }
+
+### Calculate Blank VO2s for each genotype blank
+
+  Blank_VO2_A = calc_VO2_blank(300,A)
+  Blank_VO2_D = calc_VO2_blank(300,D)
+  Blank_VO2_E = calc_VO2_blank(300,E)  
+  Blank_VO2_F = calc_VO2_blank(300,F)
+    
+```
+
+
+## 4A) Calculate VO2 (accounting for volume and surface area)
+```{r Calculate VO2}
+
+### 4A) Sub-sample data and calculate VO2 rate
+     
+  ## First, set interval for sub-sampling and make list of desired time points at that interval
+      
+  calc_VO2 = function(int, listname, chamber, blankID){ 
+      
+      # Make temporary df with data of interest
+        temp = listname[[chamber]]
+        
+      # Set the interval and maximum time
+        interval = int  # in seconds
+        max_time = max(temp$Time_sec)
+  
+      # Generate a sequence of target time points at 300-second intervals
+        target_intervals = seq(0, max_time, by = interval)
+  
+      # Find the closest row to each target time point and make new dataframe with the sub-sampled data
+        df_sub = do.call(rbind, lapply(target_intervals, function(target) {
+                            temp[which.min(abs(temp$Time_sec - target)), ]}))
+        
+    ## Now use sub-sampled data to calculate VO2 (rate of change in O2) such that 
+      #   
+      #     VO2 = [ (DO_mgL_i+1 - DO_mgL_i) / (Time_hr_i+1 - Time_hr_i) ] * Vol_water_L / Surface_Area_cm2   (mg O2 / hr / cm2)
+      #  
+      #
+      #   Where:
+      #     Vol_water_L = volume of water in the chamber (volume of chamber - volume of coral)  
+        
+        # Extract volume of water in chamber from df_sub (change to L instead of mL)
+          vol_L = df_sub$Vol_water_chamber_mL[1]/1000
+        
+        # Calculate VO2 rate ('-' in front of diff function returns a positive uptake rate)
+          hrc = df_sub %>% 
+                  mutate(VO2_mg_hr = c(NA, (-diff(DO_mgL)/diff(Time_sec/60/60)*vol_L))) # first value is NA bc no prior data to calculate rate with
+          
+        # Filter out data from end of incubation where DO sat % goes below 0% to avoid capturing VO2 rates that are negative  
+          hrc = filter(hrc, DO_per > 0)
+          
+        # Filter out NA values (first data point)
+          hrc = na.omit(hrc)
+          
+        # Add another column subtracting blank value depending on genotype
+          
+          # If the input blankID is "A", then subtract the VO2 from the A blank
+          if (blankID == "A") {
+            hrc = hrc %>%
+                    mutate(VO2_blankcorr = VO2_mg_hr - Blank_VO2_A)
+          }
+          
+          # If the input blankID is "C", then subtract the VO2 from the C blank
+          if (blankID == "C") {
+            hrc = hrc %>%
+                    mutate(VO2_blankcorr = VO2_mg_hr - Blank_VO2_C)
+          }
+          
+          
+          # If the input blankID is "D", then subtract the VO2 from the D blank
+          if (blankID == "D") {
+            hrc = hrc %>%
+                    mutate(VO2_blankcorr = VO2_mg_hr - Blank_VO2_D)
+          }
+          
+          # If the input blankID is "E", then subtract the VO2 from the E blank
+          if (blankID == "E") {
+            hrc = hrc %>%
+                    mutate(VO2_blankcorr = VO2_mg_hr - Blank_VO2_E)
+          }
+          
+          # If the input blankID is "F", then subtract the VO2 from the F blank
+          if (blankID == "F") {
+            hrc = hrc %>%
+                    mutate(VO2_blankcorr = VO2_mg_hr - Blank_VO2_F)
+          }
+          
+    ## Normalize resulting VO2 to surface area of coral 
+       hrc = hrc %>% 
+                mutate(VO2_mg_hr_cm2 = VO2_blankcorr/Coral_SA_cm2)
+          
+    ## Save data
+       hrc = na.omit(hrc)      
+      
+  }
+  
+  ## Make empty lists for both sub-sampled VO2 data and the resulting VO2 vs DO plots
+    VO2 = list()
+    VO2_plots = list()
+    
+  
+  ## Run through VO2 calculations for each set of chambers combined into one VO2 list
+    
+    # A
+      VO2[["A20"]]   = calc_VO2(300, A, 2, "A")
+      VO2[["A15"]]   = calc_VO2(300, A, 3, "A")
+      VO2[["A17"]]   = calc_VO2(300, A, 4, "A")
+      
+    # D
+      VO2[["D16"]]   = calc_VO2(300, D, 2, "D")
+      VO2[["D18"]]   = calc_VO2(300, D, 3, "D")
+      VO2[["D23"]]   = calc_VO2(300, D, 4, "D") 
+
+    # E
+      VO2[["E13"]]   = calc_VO2(300, E, 2, "E")
+      VO2[["E18"]]   = calc_VO2(300, E, 3, "E")
+      VO2[["E21"]]   = calc_VO2(300, E, 4, "E") 
+      
+    # F
+      VO2[["F15"]]   = calc_VO2(300, F, 2, "F")
+      VO2[["F19"]]   = calc_VO2(300, F, 3, "F")
+      VO2[["F24"]]   = calc_VO2(300, F, 4, "F")       
+    
+      
+  ## Run through the VO2 list and make plots of VO2 + save to file  
+    
+    for (i in 1:length(VO2)) {
+      # Establish file name
+      file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/VO2/",VO2[[i]]$Coral_ID[1], ".pdf", sep="")
+      pdf(file_name, width = 6, height = 4)
+      
+      # Plot data  
+       p = ggplot()+
+               geom_point(data = VO2[[i]], aes(x = DO_mgL, y = VO2_mg_hr_cm2)) +
+               labs(x = "DO (mg/L)",  y = "VO2 (mg O2/hr/cm2)") +
+               ggtitle(paste(VO2[[i]]$ID[1])) +
+               theme_classic() +
+               theme(axis.line = element_line(colour = "black"),
+                     panel.grid.major = element_blank(),
+                     panel.grid.minor = element_blank(),
+                     panel.border = element_blank(),
+                     panel.background = element_blank(),
+                     axis.text.x = element_text(colour="black"), 
+                     axis.text.y = element_text(colour="black"))
+
+       
+      print(p)
+      dev.off()
+    }
+
+```
+
+## 5-7) Fit Models, Calculate regulation curve, Extract Pcmax, Pmdr, Tpos
+5) Pick model to fit HRC
+6) Calculate regulation curve
+7) Extract Pcmax, Pmdr, Tpos
+
+```{r Models and Output Stats}
+
+## 5-7) Fit Michaelis Menten Model, calculate curve, extract Pcmax, Tpos
+  
+  ## First, make function to run the model on data
+
+  fitMM = function(listname, Coral_ID, pcmax_x, pcmax_y, tpos_x, tpos_y){ 
+      
+      ## Make temporary df with data of interest
+        temp = listname[[Coral_ID]]
+        
+      ## Fit Michaelis-Menten model
+        # Run model of VO2_blankcorrected vs DO_mgL
+        MichaelisModel = drm(VO2_mg_hr_cm2 ~ DO_mgL, data = temp, fct = MM.2())
+        
+        # Extract data for fit line (DO_mgL and VO2_mg_hr_cm2)
+        MMLine = data.frame(DO_mgL = seq(0, max(temp$DO_mgL), length.out = 100)) 
+        MMLine$VO2_mg_hr_cm2 = predict(MichaelisModel, newdata = MMLine)
+        
+        # Extract coefficients
+        A = MichaelisModel$coefficients[[1]]
+        H = MichaelisModel$coefficients[[2]]
+      
+      ## Calculate Pcmax and Tpos
+        # Create empty results df with columns DO and Rho
+        results = data.frame(DO = numeric(0), Rho = numeric(0))
+      
+        # Calculate DO and Rho according to equation and put in results df
+        for (DO in seq(0, max(temp$DO_mgL), length.out = 200)) {
+          Rho = A * (DO / (H + DO)^2)
+          results = rbind(results, data.frame(DO = DO, Rho = Rho))
+        }
+      
+        # Calculate Pcmax as DO value where Rho is greatest
+        Pcmax = results$DO[which.max(results$Rho)]
+        
+        # Calculate Tpos according to equation
+        Tpos = A * ((H / (H + 100)) + log(H + 100) - 1 - log(H))
+      
+      ## Add results to summary_results data frame
+        # Initialize an empty data frame to store results
+        summary_results <- data.frame(File = character(), Pcmax = numeric(), Tpos = numeric())
+        
+        # Add results
+        summary_results = rbind(summary_results, data.frame(Coral_ID = Coral_ID, Pcmax = Pcmax, Tpos = Tpos))
+      
+      ## Make plot of model with Pcmax and Tpos on plot
+      plot = ggplot(data = temp, aes(x = DO_mgL, y = VO2_mg_hr_cm2)) +
+              geom_point() +
+              geom_line(data = MMLine) +
+              theme_classic() +
+              labs(x = expression(paste("DO (mg ", L^-1, ")")), y = expression(paste(VO[2], " (mg ", O[2], " ", hr^-1, cm^2, ")"))) +
+              # Add pcmax
+              annotate("text", x = pcmax_x, y = pcmax_y, label = paste("Pcmax =", round(Pcmax, 3)), hjust = 0) +
+              # Add tpos
+              annotate("text", x = tpos_x, y = tpos_y, label = paste("Tpos =", round(Tpos, 3)), hjust = 0) +
+              # Formatting
+              theme(axis.line = element_line(colour = "black"),
+                    panel.grid.major = element_blank(),
+                    panel.grid.minor = element_blank(),
+                    panel.border = element_blank(),
+                    panel.background = element_blank(),
+                    axis.text.x = element_text(colour="black"), 
+                    axis.text.y = element_text(colour="black"))
+      
+      ## Calculate AIC and Sum of Squares Residuals for MM fit
+      AIC = AIC(object=MichaelisModel, k=3)
+      SSR = sum(resid(MichaelisModel)^2)
+      
+      ## Print model, results, and plot
+      
+      list("MM Model" = MichaelisModel, "Results" = summary_results, "MM Plot" = plot, "AIC" = AIC, "SSR" = SSR)
+
+  }
+
+## Make empty list for Michaelis Menten fitted plots
+    MM_Res = list()
+    
+  ## Run through model fitting for each set of chambers combined into one VO2 list
+    
+    # A
+     MM_Res[["A20"]] = fitMM(VO2, "A20", 3, 0.008, 3, 0.007)
+     MM_Res[["A15"]] = fitMM(VO2, "A15", 3, 0.009, 3, 0.007)
+     MM_Res[["A17"]] = fitMM(VO2, "A17", 3, 0.007, 3, 0.005)
+     
+    # D
+     MM_Res[["D16"]] = fitMM(VO2, "D16", 3, 0.008, 3, 0.007)
+     MM_Res[["D18"]] = fitMM(VO2, "D18", 3, 0.009, 3, 0.007)
+     MM_Res[["D23"]] = fitMM(VO2, "D23", 3, 0.007, 3, 0.005) 
+     
+    # E
+     MM_Res[["E13"]] = fitMM(VO2, "E13", 4, 0.005, 4, 0.003)
+     MM_Res[["E18"]] = fitMM(VO2, "E18", 4, 0.006, 4, 0.004)
+     MM_Res[["E21"]] = fitMM(VO2, "E21", 4, 0.004, 4, 0.002) 
+     
+    # F
+     MM_Res[["F15"]] = fitMM(VO2, "F15", 4, 0.005, 4, 0.003)
+     MM_Res[["F19"]] = fitMM(VO2, "F19", 4, 0.006, 4, 0.004)
+     MM_Res[["F24"]] = fitMM(VO2, "F24", 4, 0.004, 4, 0.002)      
+     
+     
+
+  ## Run through the VO2 list and make plots of VO2 vs DO + save to file  
+    
+    for (i in 1:length(MM_Res)) {
+      # Establish file name
+      file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/MM Fits/", names(MM_Res)[i], ".pdf", sep="")
+      pdf(file_name, width = 6, height = 4)
+      
+      # Plot data  
+       p = MM_Res[[i]]$`MM Plot`
+       
+      print(p)
+      dev.off()
+    }
+
+   
+```
+
+
+```{r Do the same thing but with cubic model}
+
+  ## First, make function to run the model on data
+
+  fitcubic = function(listname, Coral_ID, pcmax_x, pcmax_y, tpos_x, tpos_y){ 
+      
+      ## Make temporary df with data of interest
+        temp = listname[[Coral_ID]]
+        
+      ## Fit quartic model
+        # Run model of VO2_blankcorrected vs DO_mgL
+        CubicModel = lm(VO2_mg_hr_cm2~0 + I(DO_mgL) + I(DO_mgL^2) + I(DO_mgL^3), data = temp)
+        
+        # Extract data for fit line (DO_mgL and VO2_mg_hr_cm2)
+        cbLine = data.frame(DO_mgL = seq(0, max(temp$DO_mgL), length.out = 100)) 
+        cbLine$VO2_mg_hr_cm2 = predict(CubicModel, newdata = cbLine) 
+        
+        # Extract coefficients
+        B=CubicModel$coefficients[[2]]
+        A=CubicModel$coefficients[[3]]
+      
+      ## Calculate Pcmax and Tpos
+        # Create empty results df with columns DO and Rho
+        results = data.frame(DO_mgL = numeric(0), Rho = numeric(0))
+      
+        # Calculate DO and Rho according to equation and put in results df
+        for (DO_mgL in seq(0, max(temp$DO_mgL), length.out = 200)) {
+          Rho = (-2*A*(DO_mgL^2))-B*DO_mgL
+          results = rbind(results, data.frame(DO_mgL = DO_mgL, Rho = Rho))
+        }
+      
+        # Calculate Pcmax as DO value where Rho is greatest
+        Pcmax = results$DO[which.max(results$Rho)]
+        
+        # Calculate Tpos according to equation
+        Treg = (-2000000*A/3)-5000*B
+        Tpos = sum(results[results$Rho>0,]$Rho)
+      
+      ## Add results to summary_results data frame
+        # Initialize an empty data frame to store results
+        summary_results <- data.frame(File = character(), Pcmax = numeric(), Tpos = numeric())
+        
+        # Add results
+        summary_results = rbind(summary_results, data.frame(Coral_ID = Coral_ID, Pcmax = Pcmax, Tpos = Tpos))
+      
+      ## Make plot of model with Pcmax and Tpos on plot
+      plot = ggplot(data = temp, aes(x = DO_mgL, y = VO2_mg_hr_cm2)) +
+              geom_point() +
+              geom_line(data = cbLine) +
+              theme_classic() +
+              labs(x = expression(paste("DO (mg ", L^-1, ")")), y = expression(paste(VO[2], " (mg ", O[2], " ", hr^-1, cm^2, ")"))) +
+              # Add pcmax
+              annotate("text", x = pcmax_x, y = pcmax_y, label = paste("Pcmax =", round(Pcmax, 3)), hjust = 0) +
+              # Add tpos
+              annotate("text", x = tpos_x, y = tpos_y, label = paste("Tpos =", round(Tpos, 3)), hjust = 0) +
+              # Formatting
+              theme(axis.line = element_line(colour = "black"),
+                    panel.grid.major = element_blank(),
+                    panel.grid.minor = element_blank(),
+                    panel.border = element_blank(),
+                    panel.background = element_blank(),
+                    axis.text.x = element_text(colour="black"), 
+                    axis.text.y = element_text(colour="black"))
+      
+      ## Calculate AIC and Sum of Squares Residuals for MM fit
+      AIC = AIC(object=CubicModel, k=3)
+      SSR = sum(resid(CubicModel)^2)
+      
+      ## Print model, results, and plot
+      
+      list("Cubic Model" = CubicModel, "Results" = summary_results, "Cubic Plot" = plot, "AIC" = AIC, "SSR" = SSR)
+
+  }
+
+## Make empty list for Michaelis Menten fitted plots
+    Cubic_Res = list()
+    
+  ## Run through model fitting for each set of chambers combined into one VO2 list
+    
+    # A
+     Cubic_Res[["A20"]] = fitcubic(VO2, "A20", 3, 0.008, 3, 0.007)
+     Cubic_Res[["A15"]] = fitcubic(VO2, "A15", 3, 0.009, 3, 0.007)
+     Cubic_Res[["A17"]] = fitcubic(VO2, "A17", 3, 0.007, 3, 0.005)
+     
+    # D
+     Cubic_Res[["D16"]] = fitcubic(VO2, "D16", 3, 0.008, 3, 0.007)
+     Cubic_Res[["D18"]] = fitcubic(VO2, "D18", 3, 0.009, 3, 0.007)
+     Cubic_Res[["D23"]] = fitcubic(VO2, "D23", 3, 0.007, 3, 0.005) 
+     
+    # E
+     Cubic_Res[["E13"]] = fitcubic(VO2, "E13", 4, 0.005, 4, 0.003)
+     Cubic_Res[["E18"]] = fitcubic(VO2, "E18", 4, 0.006, 4, 0.004)
+     Cubic_Res[["E21"]] = fitcubic(VO2, "E21", 4, 0.004, 4, 0.002) 
+     
+    # F
+     Cubic_Res[["F15"]] = fitcubic(VO2, "F15", 4, 0.005, 4, 0.003)
+     Cubic_Res[["F19"]] = fitcubic(VO2, "F19", 4, 0.006, 4, 0.004)
+     Cubic_Res[["F24"]] = fitcubic(VO2, "F24", 4, 0.004, 4, 0.002)      
+     
+     
+
+  ## Run through the VO2 list and make plots of VO2 vs DO + save to file  
+    
+    for (i in 1:length(Cubic_Res)) {
+      # Establish file name
+      file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Cubic Fits/", names(Cubic_Res)[i], ".pdf", sep="")
+      pdf(file_name, width = 6, height = 4)
+      
+      # Plot data  
+       p = Cubic_Res[[i]]$`Cubic Plot`
+       
+      print(p)
+      dev.off()
+    }
+
+```
+
+
+```{r Do the same thing but with quartic model}
+
+  ## First, make function to run the model on data
+
+  fitquartic = function(listname, Coral_ID, pcmax_x, pcmax_y, tpos_x, tpos_y){ 
+      
+      ## Make temporary df with data of interest
+        temp = listname[[Coral_ID]]
+        
+      ## Fit quartic model
+        # Run model of VO2_blankcorrected vs DO_mgL
+        QuarticModel = lm(VO2_mg_hr_cm2~0 + I(DO_mgL) + I(DO_mgL^2) + I(DO_mgL^3) + I(DO_mgL^4), data = temp)
+        
+        # Extract data for fit line (DO_mgL and VO2_mg_hr_cm2)
+        qbLine = data.frame(DO_mgL = seq(0, max(temp$DO_mgL), length.out = 100)) 
+        qbLine$VO2_mg_hr_cm2 = predict(QuarticModel, newdata = qbLine) 
+        
+        # Extract coefficients
+        C=QuarticModel$coefficients[[2]]
+        B=QuarticModel$coefficients[[3]]
+        A=QuarticModel$coefficients[[4]]
+      
+      ## Calculate Pcmax and Tpos
+        # Create empty results df with columns DO and Rho
+        results = data.frame(DO_mgL = numeric(0), Rho = numeric(0))
+        
+        # Calculate DO and Rho according to equation and put in results df
+        for (DO_mgL in seq(0, max(temp$DO_mgL), length.out = 200)) {
+          Rho = (-3*A*(DO_mgL^3)) - (2*B*(DO_mgL^2)) - (C*(DO_mgL))
+          results = rbind(results, data.frame(DO_mgL = DO_mgL, Rho = Rho))
+        }
+      
+        # Calculate Pcmax as DO value where Rho is greatest
+        Pcmax = results$DO_mgL[which.max(results$Rho)]
+        
+        # Calculate Tpos according to equation
+        Treg = (-3e8*A/4) - (2e6*B/3) - (5e3*C)
+        Tpos = sum(results[results$Rho>0,]$Rho)
+      
+      
+      ## Add results to summary_results data frame
+        # Initialize an empty data frame to store results
+        summary_results <- data.frame(File = character(), Pcmax = numeric(), Tpos = numeric())
+        
+        # Add results
+        summary_results = rbind(summary_results, data.frame(Coral_ID = Coral_ID, Pcmax = Pcmax, Tpos = Tpos))
+      
+      ## Make plot of model with Pcmax and Tpos on plot
+      plot = ggplot(data = temp, aes(x = DO_mgL, y = VO2_mg_hr_cm2)) +
+              geom_point() +
+              geom_line(data = qbLine) +
+              theme_classic() +
+              labs(x = expression(paste("DO (mg ", L^-1, ")")), y = expression(paste(VO[2], " (mg ", O[2], " ", hr^-1, cm^2, ")"))) +
+              # Add pcmax
+              annotate("text", x = pcmax_x, y = pcmax_y, label = paste("Pcmax =", round(Pcmax, 3)), hjust = 0) +
+              # Add tpos
+              annotate("text", x = tpos_x, y = tpos_y, label = paste("Tpos =", round(Tpos, 3)), hjust = 0) +
+              # Formatting
+              theme(axis.line = element_line(colour = "black"),
+                    panel.grid.major = element_blank(),
+                    panel.grid.minor = element_blank(),
+                    panel.border = element_blank(),
+                    panel.background = element_blank(),
+                    axis.text.x = element_text(colour="black"), 
+                    axis.text.y = element_text(colour="black"))
+      
+      ## Calculate AIC and Sum of Squares Residuals for MM fit
+      AIC = AIC(object=QuarticModel, k=3)
+      SSR = sum(resid(QuarticModel)^2)
+      
+      ## Print model, results, and plot
+      
+      list("Quartic Model" = QuarticModel, "Results" = summary_results, "Quartic Plot" = plot, "AIC" = AIC, "SSR" = SSR)
+
+  }
+
+## Make empty list for Michaelis Menten fitted plots
+    Quartic_Res = list()
+    
+  ## Run through model fitting for each set of chambers combined into one VO2 list
+    
+    # A
+     Quartic_Res[["A20"]] = fitquartic(VO2, "A20", 3, 0.008, 3, 0.007)
+     Quartic_Res[["A15"]] = fitquartic(VO2, "A15", 3, 0.009, 3, 0.007)
+     Quartic_Res[["A17"]] = fitquartic(VO2, "A17", 3, 0.007, 3, 0.005)
+     
+    # D
+     Quartic_Res[["D16"]] = fitquartic(VO2, "D16", 3, 0.008, 3, 0.007)
+     Quartic_Res[["D18"]] = fitquartic(VO2, "D18", 3, 0.009, 3, 0.007)
+     Quartic_Res[["D23"]] = fitquartic(VO2, "D23", 3, 0.007, 3, 0.005) 
+     
+    # E
+     Quartic_Res[["E13"]] = fitquartic(VO2, "E13", 4, 0.005, 4, 0.003)
+     Quartic_Res[["E18"]] = fitquartic(VO2, "E18", 4, 0.006, 4, 0.004)
+     Quartic_Res[["E21"]] = fitquartic(VO2, "E21", 4, 0.004, 4, 0.002) 
+     
+    # F
+     Quartic_Res[["F15"]] = fitquartic(VO2, "F15", 4, 0.005, 4, 0.003)
+     Quartic_Res[["F19"]] = fitquartic(VO2, "F19", 4, 0.006, 4, 0.004)
+     Quartic_Res[["F24"]] = fitquartic(VO2, "F24", 4, 0.004, 4, 0.002)      
+     
+     
+
+  ## Run through the VO2 list and make plots of VO2 vs DO + save to file  
+    
+    for (i in 1:length(Quartic_Res)) {
+      # Establish file name
+      file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Quartic Fits/", names(Quartic_Res)[i], ".pdf", sep="")
+      pdf(file_name, width = 6, height = 4)
+      
+      # Plot data  
+       p = Quartic_Res[[i]]$`Quartic Plot`
+       
+      print(p)
+      dev.off()
+    }
+
+```
+
+
+
+```{r Compare Models}
+comparemodels = data.frame(Model = character(0), CoralID = character(0), AIC = numeric(0), SSR = numeric(0)) 
+
+## Add MM info to df
+  for (i in 1:length(MM_Res)) {
+    comparemodels = rbind(comparemodels, data.frame(Model = "MM", CoralID = names(MM_Res)[i], AIC = MM_Res[[i]]$AIC, SSR = MM_Res[[i]]$SSR))
+  }
+
+## Add Cubic info to df
+  for (i in 1:length(Cubic_Res)) {
+    comparemodels = rbind(comparemodels, data.frame(Model = "Cubic", CoralID = names(Cubic_Res)[i], AIC = Cubic_Res[[i]]$AIC, SSR = Cubic_Res[[i]]$SSR))
+  }
+
+## Add Quartic info to df
+  for (i in 1:length(Quartic_Res)) {
+    comparemodels = rbind(comparemodels, data.frame(Model = "Quartic", CoralID = names(Quartic_Res)[i], AIC = Quartic_Res[[i]]$AIC, SSR = Quartic_Res[[i]]$SSR))
+  }
+
+### Make plots of MM and Quartic and plot side by side
+
+  ## Run through the VO2 list and make plots of VO2 vs DO + save to file  
+    
+    for (i in 1:length(Quartic_Res)) {
+      # Establish file name
+      file_name = paste("~/Documents/Smithsonian/Figures/ACER/Incubations/Compare Fits/", names(Quartic_Res)[i], ".pdf", sep="")
+      pdf(file_name, width = 6, height = 4)
+      
+      # Plot data  
+       p1 = Quartic_Res[[i]]$`Quartic Plot`
+       p2 = MM_Res[[i]]$`MM Plot`
+       
+       p = p1|p2
+       
+      print(p)
+      dev.off()
+    }
+
+```
+
+
+Based on AIC, SSR, and visual analysis, MM is best fit for some corals, but majority fit best with quartic curve.
+
+
+## Compare HRC Results Among Corals/Genotypes
+
+Now that we have Pcmax and Tpos for all corals, we can do some comparisons
+
+```{r First make a new df with just the results - Pcmax and Tpos}
+
+## Combine results from MM_Res or Quartic_Res lists for each coral into one new df to ease in analysis
+ 
+  # Make empty list
+  hrc_res = list()
+
+  # Fill list according to which fit is best for which coral (and do not include genotype C)
+
+  hrc_res[['A15']] = Quartic_Res[['A15']]$Results
+  hrc_res[['A20']] = Quartic_Res[['A20']]$Results
+  hrc_res[['D16']] = Quartic_Res[['D16']]$Results
+  hrc_res[['D18']] = Quartic_Res[['D18']]$Results
+  hrc_res[['D23']] = Quartic_Res[['D23']]$Results
+  hrc_res[['F15']] = Quartic_Res[['F15']]$Results
+  hrc_res[['F19']] = Quartic_Res[['F19']]$Results
+  
+  hrc_res[['A17']] = MM_Res[['A17']]$Results
+  hrc_res[['E13']] = MM_Res[['E13']]$Results
+  hrc_res[['E18']] = MM_Res[['E18']]$Results
+  hrc_res[['E21']] = MM_Res[['E21']]$Results
+  hrc_res[['F24']] = MM_Res[['F24']]$Results
+
+  # Convert list into dataframe by appending each to each other
+  hrc_res = dplyr::bind_rows(hrc_res)
+
+## Add identifying information to this new df (source, volume, etc.)
+  hrc_res = merge(hrc_res, chamberID, by = "Coral_ID")
+  
+  # Make genotype D's into C's (since they are clones and use C in MS)
+   hrc_res$Genotype <- as.character(hrc_res$Genotype)
+   hrc_res$Genotype[hrc_res$Genotype == "D"] <- "C"
+   hrc_res$Genotype <- factor(hrc_res$Genotype)
+  
+  # Make things factors
+    hrc_res$Genotype = as.factor(hrc_res$Genotype)
+    hrc_res$Location = as.factor(hrc_res$Location)
+
+```
+
+```{r Make some plots comparing Pcmax}
+## Create color palette for genotype
+  pal = c("#33a02c", "#fb99c5","#8f61c0", "#cab2d6")
+
+## Pcmax - by genotype
+pcmax =  hrc_res %>% 
+          ggplot() +
+            geom_jitter(aes(x = Genotype, y = Pcmax, color = Genotype, fill = Genotype), width = 0.1) +
+            geom_boxplot(aes(x = Genotype, y = Pcmax, color = Genotype, fill = Genotype), alpha = 0.3) +
+            scale_color_manual(values = pal) + 
+            scale_fill_manual(values = pal) +
+            labs(x = "", y = expression(paste(P[cmax], " (mg ",O[2], " ",L^-1,")"))) +
+            theme_classic() + theme(legend.position = "none",
+                                    axis.text = element_text(size = 10, colour = "black"))
+  
+  
+## Tpos - by genotype
+tpos =   hrc_res %>% 
+          ggplot() +
+            geom_jitter(aes(x = Genotype, y = Tpos, color = Genotype, fill = Genotype), width = 0.1) +
+            geom_boxplot(aes(x = Genotype, y = Tpos, color = Genotype, fill = Genotype), alpha = 0.3) +
+            scale_color_manual(values = pal) + 
+            scale_fill_manual(values = pal) +
+            labs(x = "", y = expression(paste(T[pos]))) +
+            theme_classic() + theme(legend.position = "none",
+                                    axis.text = element_text(size = 10, colour = "black"))
+
+pcmax | tpos
+
+```
+
+
+
+```{r ANOVA}
+### Load packages
+library(ggpubr); library("car"); library(emmeans)
+
+
+### Check ANOVA assumptions:
+
+  ## Normality
+    # Shapiro-Wilk Test
+      shapiro.test(hrc_res$Pcmax) # p-value = 0.03 -- not normal
+      shapiro.test(hrc_res$Tpos) # p-value > 0.05 -- assume normal
+      
+  ## Equal Variances
+    # Levene's Test
+      leveneTest(Pcmax ~ Genotype, data = hrc_res) # p-value > 0.05 -- assume variances are equal
+      leveneTest(Tpos ~ Genotype, data = hrc_res) # p-value > 0.05 -- assume variances are equal
+      
+      
+### Perform ANOVA:
+      
+  ## Pcmax
+    res_aov1 = aov(Pcmax ~ Genotype, data = hrc_res)
+    summary(res_aov1) # p = 0.8
+    
+  ## Tpos
+    res_aov2 = aov(Tpos ~ Genotype, data = hrc_res)
+    summary(res_aov2) # p = 0.07 
+
+### Post-Hoc Testing: Compare Between Genotypes
+  
+  ## Tukey HSD    
+    
+    # Pcmax
+    tukey_geno_pcmax = emmeans(res_aov1, pairwise~Genotype, adjust="Tukey") 
+    tukey_geno_pcmax = as.data.frame(tukey_geno_pcmax$contrasts) # none signif
+    
+    # Tpos
+    tukey_geno_tpos = emmeans(res_aov2, pairwise~Genotype, adjust="Tukey") 
+    tukey_geno_tpos = as.data.frame(tukey_geno_tpos$contrasts) # C > E (0.056) weakly signif
+
+```
+
+
+```{r Stats for MS}
+## Calculate mean Pcmax and Tpos across all corals
+
+pcmax_stats = hrc_res %>% summarise(pcmax_mean = mean(Pcmax),
+                                    pcmax_SE = sd(Pcmax)/sqrt(length((Pcmax))),
+                                    
+                                    Tpos_mean = mean(Tpos),
+                                    Tpos_SE = sd(Tpos)/sqrt(length((Tpos))))
+
+
+
+## Calculate Pcmax and Tpos by genotype
+pcmax_stats_geno = hrc_res %>% 
+                    dplyr::group_by(Genotype) %>% 
+                      summarise(pcmax_mean = mean(Pcmax),
+                                pcmax_SE = sd(Pcmax)/sqrt(length((Pcmax))),
+                                
+                                Tpos_mean = mean(Tpos),
+                                Tpos_SE = sd(Tpos)/sqrt(length((Tpos))))
+
+
+### DO Sat % for 3.5 mgL level, assuming:
+  # Temp = 26ºC
+  # Salinity = 36.08 PSU (mean of all YSI measurements before and after RO addition during exp)
+  # Pressure = 0 (depth = 0m)
+    
+  ## Convert mg/L to umol/kg and then Calculate DO %
+    # Calculate density
+      # Calculate absolute salinity
+      SA2 = gsw_SA_from_SP(36.08,0,-80.311727,27.459921) # salinity = 36.08, pressure using 0 m depth, lat/lon of SMS
+      # Calculate conservative T
+      CT2 = gsw_CT_from_t(SA2,26,0.2) # temp of 26ºC
+      # Calculate density (kg/m3)
+      dens2 = gsw_rho(SA2,CT2,0)
+    # Convert mg/L to umol/kg
+    DO_umolkg2 =((3.5*(10^6))/31.98)/dens2
+    # Calculate DO saturation concentration (100% sat concentration)
+    DOatsat2 = calcDOatsat_GG(26,36.08)
+    # Calculate % sat
+    DO_percent2 = (DO_umolkg2/DOatsat2)*100 
+    
+    # 53 %
+
+
+```
+
+
