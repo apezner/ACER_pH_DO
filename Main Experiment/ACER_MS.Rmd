@@ -1,0 +1,1026 @@
+---
+title: "Code for 'Deoxygenation elicits greater change in Acropora cervicornis physiology and gene expression than acidification' "
+author: "Ariel K. Pezner, PhD - arielpezner@gmail.com"
+date: "09/10/2025"
+output: html_document
+---
+
+```{r Load Packages and Functions}
+
+## Load necessary packages
+library(ggplot2);library(dplyr);library(ggthemes);library(patchwork);library(gsw);library(tidyverse);library(readr);library(DescTools);library(ggmap);library(pastecs);library(forcats);library(reshape2);library(lubridate);library(paletteer); library(XML); library(readxl); library(xml2); library(anytime); library(rcompanion); library(lmerTest); library(car); library(emmeans);library(DescTools)
+
+# Load functions
+source('~/calcDOatsat.R') # load functions to calculate DO saturation concentration (2 ways)
+
+# Load treatment x tank assignments
+tanktreat = read_csv("~/Tank_Treat_ACER.csv",show_col_types = FALSE)
+
+  # Make factors
+    tanktreat$Tank = as.factor(tanktreat$Tank)
+    tanktreat$Treatment = as.factor(tanktreat$Treatment)
+    tanktreat$Treat_pH = as.factor(tanktreat$Treat_pH)
+    tanktreat$Treat_DO = as.factor(tanktreat$Treat_DO)
+
+# Load Genotype x Source Location assignments
+genoloc = read_csv("~/Geno_Loc_new.csv",show_col_types = FALSE)
+
+```
+
+## APEX: Load data files + lot all data (by minute)
+
+Load QA/QC'd APEX data
+
+```{r Load R data files & rename treatments}
+
+# Load all APEX data (acclimation period and experimental period)
+base::load("~/apex_all_qc.rda")
+
+# Merge with tanktreat to add treatments
+apex_all_qc = merge(apex_all_qc, tanktreat, by = "Tank")
+
+# Fix duplicate columns
+apex_all_qc$Treatment.x <- NULL
+apex_all_qc = apex_all_qc %>% rename(Treatment = Treatment.y)
+
+```
+
+## APEX: Tables + DO % Saturation
+Data from APEX system that monitored temperature, dissolved oxygen, and pH in each tank throughout acclimation and experiment (starting on 2023-04-15 at 08:00:00)
+
+```{r TABLE 1: Means by Treatment and Tank}
+
+# Treatment (Table 1)
+apex_qc_treat_stats = apex_all_qc %>% filter(datetime > "2023-04-15 08:00:00 EDT") %>% 
+                                    group_by(Treatment) %>% 
+                                    summarize(T_mean = mean(Temp, na.rm = T),
+                                              T_sd = sd(Temp, na.rm = T),
+                                              T_se = sd(Temp, na.rm = T)/sqrt(sum(!is.na(Temp))),
+                                              T_N = sum(!is.na(Temp)),
+                                              
+                                              pH_mean = mean(pH, na.rm = T),
+                                              pH_sd = sd(pH, na.rm = T),
+                                              pH_se = sd(pH, na.rm = T)/sqrt(sum(!is.na(pH))),
+                                              pH_N = sum(!is.na(pH)),
+                                              
+                                              DO_mean = mean(DO, na.rm = T),
+                                              DO_sd = sd(DO, na.rm = T),
+                                              DO_se = sd(DO, na.rm = T)/sqrt(sum(!is.na(DO))),
+                                              DO_N = sum(!is.na(DO)))
+
+# Tank (stats below)
+apex_qc_tank_stats = apex_all_qc %>% filter(datetime > "2023-04-15 08:00:00 EDT") %>% 
+                                    group_by(Tank, Treatment) %>% 
+                                    summarize(T_mean = mean(Temp, na.rm = T),
+                                              T_sd = sd(Temp, na.rm = T),
+                                              T_se = sd(Temp, na.rm = T)/sqrt(sum(!is.na(Temp))),
+                                              T_N = sum(!is.na(Temp)),
+                                              
+                                              pH_mean = mean(pH, na.rm = T),
+                                              pH_sd = sd(pH, na.rm = T),
+                                              pH_se = sd(pH, na.rm = T)/sqrt(sum(!is.na(pH))),
+                                              pH_N = sum(!is.na(pH)),
+                                              
+                                              DO_mean = mean(DO, na.rm = T),
+                                              DO_sd = sd(DO, na.rm = T),
+                                              DO_se = sd(DO, na.rm = T)/sqrt(sum(!is.na(DO))),
+                                              DO_N = sum(!is.na(DO)))
+```
+
+```{r Calculate DO Saturation Percent}
+library(gsw)
+
+### DO Sat % for 6.3 mgL treatment, assuming:
+  # Temp = 26ºC
+  # Salinity = 36.08 PSU (mean of all YSI measurements before and after RO addition during exp)
+  # Pressure = 0 (depth = 0m)
+
+  ## Convert mg/L to umol/kg and then Calculate DO %
+    # Calculate density
+      # Calculate absolute salinity
+      SA1 = gsw_SA_from_SP(36.08,0,-80.311727,27.459921) # salinity = 36.08, pressure using 0 m depth, lat/lon of SMS
+      # Calculate conservative T
+      CT1 = gsw_CT_from_t(SA1,26,0) # temp of 26ºC
+      # Calculate density (kg/m3)
+      dens1 = gsw_rho(SA1,CT1,0)
+    # Convert mg/L to umol/kg
+    DO_umolkg1 =((6.3*(10^6))/31.98)/dens1
+    # Calculate DO saturation concentration (100% sat concentration)
+    DOatsat1 = calcDOatsat_GG(26,36.08)
+    # Calculate % sat
+    DO_percent1 = (DO_umolkg1/DOatsat1)*100
+    
+        ## 6.3 mg/L = 192.4092 umol/kg = 95.39 % saturation
+  
+### DO Sat % for 2.1 mgL target treatment, assuming:
+  # Temp = 26ºC
+  # Salinity = 36.08 PSU (mean of all YSI measurements before and after RO addition during exp)
+  # Pressure = 0 (depth = 0m)
+    
+  ## Convert mg/L to umol/kg and then Calculate DO %
+    # Calculate density
+      # Calculate absolute salinity
+      SA2 = gsw_SA_from_SP(36.08,0,-80.311727,27.459921) # salinity = 36.08, pressure using 0 m depth, lat/lon of SMS
+      # Calculate conservative T
+      CT2 = gsw_CT_from_t(SA2,26,0.2) # temp of 26ºC
+      # Calculate density (kg/m3)
+      dens2 = gsw_rho(SA2,CT2,0)
+    # Convert mg/L to umol/kg
+    DO_umolkg2 =((2.1*(10^6))/31.98)/dens2
+    # Calculate DO saturation concentration (100% sat concentration)
+    DOatsat2 = calcDOatsat_GG(26,36.08)
+    # Calculate % sat
+    DO_percent2 = (DO_umolkg2/DOatsat2)*100  
+    
+        ## 1.9 mg/L = 61.08 umol/kg = 28.8% sat
+        ## 2.0 mg/L = 61.08 umol/kg = 30.3% sat
+        ## 2.1 mg/L = 64.14 umol/kg = 31.8% sat 
+        ## 2.2 mg/L = 64.14 umol/kg = 33.3% sat 
+```
+
+```{r Expermental Treatment Stats}
+### Conduct t-test to confirm pH and DO treatments signif diff between treatments (using tank means across exp)
+
+## pH
+  # Separate means by pH treatment
+  acid = apex_qc_tank_stats %>% filter (Treatment == "Acidic" | Treatment == "Deoxy_Acidic")
+  ambpH = apex_qc_tank_stats %>% filter (Treatment == "Ambient" | Treatment == "Deoxy")
+  
+  # Conduct Welch two-sample t-test
+  t.test(acid$pH_mean, ambpH$pH_mean, alternative = "two.sided", var.equal = FALSE) #p < 0.001
+
+## DO
+  # Separate means by DO treatment
+  deox = apex_qc_tank_stats %>% filter (Treatment == "Deoxy" | Treatment == "Deoxy_Acidic")
+  ambDO = apex_qc_tank_stats %>% filter (Treatment == "Ambient" | Treatment == "Acidic")
+  
+  # Conduct Welch two-sample t-test
+  t.test(deox$DO_mean, ambDO$DO_mean, alternative = "two.sided", var.equal = FALSE) #p < 0.001
+  
+  
+## Remove variables from environment - no longer need
+  rm(acid,ambpH,deox,ambDO)
+  
+```
+
+## YSI Data
+Daily discrete measurements of temperature, salinity, pH, and dissolved oxygen using YSI handheld probes in each tank
+```{r Load data and reformat}
+# Load dataset
+ysi = read_csv("~/DailyTankMeasurements_final.csv",show_col_types = FALSE)
+
+# Convert date to date format
+ysi$Date <- as.POSIXct(ysi$Date, format = "%m/%d/%Y")
+
+# Combine date and time to datetime
+ysi$YSI_dt = as.POSIXct(paste(ysi$Date, ysi$Time_YSI), format="%Y-%m-%d %H:%M:%S")
+
+# Add treatment column
+ysi = merge(ysi, tanktreat, by = "Tank")
+
+# Make things factors
+ysi$Tank = as.factor(ysi$Tank)
+ysi$Treatment = as.factor(ysi$Treatment)
+
+# Re-order Treatments for plotting
+ysi = ysi %>% mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic"))
+```
+
+```{r TABLE 1: Means by Treatment}
+
+# Means by treatment
+ysi_exp_means_treat = ysi %>% 
+                      group_by(Treatment) %>% 
+                      summarize(YSItemp_mean = mean(YSI_Temp, na.rm = TRUE),
+                                YSItemp_SD = sd(YSI_Temp, na.rm = TRUE),
+                                YSItemp_N = sum(!is.na(YSI_Temp)),
+                                
+                                YSIsal_mean = mean(YSI_Sal, na.rm = TRUE),
+                                YSIsal_SD = sd(YSI_Sal, na.rm = TRUE),
+                                YSIsal_N = sum(!is.na(YSI_Sal)),
+                                
+                                YSIsalRO_mean = mean(YSI_Sal_afterRO, na.rm = TRUE),
+                                YSIsalRO_SD = sd(YSI_Sal_afterRO, na.rm = TRUE),
+                                YSIsalRO_N = sum(!is.na(YSI_Sal_afterRO)),
+                                
+                                YSIpH_mean = mean(YSI_pH, na.rm = TRUE),
+                                YSIpH_SD = sd(YSI_pH, na.rm = TRUE),
+                                YSIpH_N = sum(!is.na(YSI_pH)),
+                                
+                                YSIDOpercent_mean = mean(YSI_DO_percent, na.rm = TRUE),
+                                YSIDOpercent_SD = sd(YSI_DO_percent, na.rm = TRUE),
+                                YSIDOpercent_N = sum(!is.na(YSI_DO_percent)),
+                                
+                                YSIDO_mean = mean(YSI_DO_mgL, na.rm = TRUE),
+                                YSIDO_SD = sd(YSI_DO_mgL, na.rm = TRUE),
+                                YSIDO_N = sum(!is.na(YSI_DO_mgL)))
+```
+
+
+## Bottle Data
+Discrete bottle sample data for seawater carbonate chemistry analyses
+
+```{r Load data reformat and calculate carbonate chemistry}
+# Load data set
+botdat = read_excel("~/BottleSamples_R.xlsx")
+
+# Convert date to date format
+botdat$Date = as.POSIXct(botdat$Date, format = "%m/%d/%Y")
+botdat$Date_pH_Run = as.POSIXct(botdat$Date_pH_Run, format = "%m/%d/%Y")
+botdat$Date_TA_Run = as.POSIXct(botdat$Date_TA_Run, format = "%m/%d/%Y") 
+botdat$datetime = as.POSIXct(botdat$datetime, format="%m-%d-%y %H:%M:%S")
+
+# Add treatment column
+botdat = merge(botdat, tanktreat, by = "Tank", all = T)
+
+# For source seawater bottle samples (n=2), label treatment as "source seawater"
+levels(botdat$Treatment) <- c(levels(botdat$Treatment),"SW") # add SW as additional level
+botdat$Treatment = botdat$Treatment %>% replace_na('SW')
+
+# Make things factors
+botdat$Tank = as.factor(botdat$Tank)
+botdat$Collection_Time = as.factor(botdat$Collection_Time)
+
+# Re-order Treatments for plotting
+botdat = botdat %>% mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic", "SW"))
+
+# Sort botdat by bottle ID to ensure merging works correctly later
+botdat = botdat %>% arrange(Bottle_ID)
+
+# Compute other carbonate chemistry parameters using seacarb package (CO2sys)
+library(seacarb)
+
+  # Inputs:
+    # flag = 8 -- pH and TA given
+    # var1 = pH
+    # var2 = TA in mol/kg (not umol)
+    # k1k2 = l for Lueker et al. (2000)
+    # kf = pf for Perez and Fraga (1987)
+    # ks = d for Dickson (1990) 
+    # pHscale = T for total scale
+    # b = u74 for Uppstrom (1974)
+    # badd = 0 for amt of boron added
+    # warn = y to provide warnings
+    # eos = teos10 to use TEOS-10 equation of state
+    # long and lat = use SMS coordinates of 27.460054 lat, -80.310773 lon
+
+
+  # Calculate other parameters given these inputs
+  carbb_res = carbb(flag = 8, botdat$pH, botdat$TA/10^6, S = botdat$Sal, T = botdat$Temp, Patm=1, P=0, Pt=0, Sit=0, 
+        k1k2="l", kf="pf", ks="d", pHscale="T", b="u74", badd=0, 
+        warn="y", eos = "teos10", long = -80.310773, lat = 27.460054)
+
+  # Add these values to the botdat df (can compare pH, S, T, TA to be sure that rows are aligned properly)
+  botdat = botdat %>% mutate(S_meas = carbb_res$S, # YSI_Sal
+                            T_meas = carbb_res$T, # YSI_T
+                            P_atm = carbb_res$Patm, 
+                            P_bar = carbb_res$P,
+                            pH_meas = carbb_res$pH, # measured pH from bottle samples used as input
+                            CO2_concen = carbb_res$CO2*10^6,   # convert to umol/kg    
+                            fCO2_uatm = carbb_res$fCO2,
+                            pCO2_uatm = carbb_res$pCO2,   
+                            fCO2pot_uatm = carbb_res$fCO2pot,   
+                            pCO2pot_uatm = carbb_res$pCO2pot, 
+                            fCO2insitu_uatm = carbb_res$fCO2insitu, 
+                            pCO2insitu_uatm = carbb_res$pCO2insitu,        
+                            HCO3 = carbb_res$HCO3*10^6,   # convert to umol/kg          
+                            CO3 = carbb_res$CO3*10^6,   # convert to umol/kg       
+                            DIC = carbb_res$DIC*10^6,   # convert to umol/kg       
+                            TA_meas = carbb_res$ALK*10^6, # convert to umol/kg, measured from bottle samples used as input
+                            Omega_arag = carbb_res$OmegaAragonite,
+                            Omega_cal = carbb_res$OmegaCalcite)
+
+```
+
+```{r TABLE 1: Means by Treatment}
+# By Treatment
+botdat_stats_treat = botdat %>% group_by(Treatment) %>% summarize(pH_mean = mean(pH_meas),
+                                                                  pH_SD = SD(pH_meas),
+                                                                  pH_N = sum(!is.na(pH_meas)),
+                                                                  
+                                                                  TA_mean = mean(TA_meas),
+                                                                  TA_SD = sd(TA_meas),
+                                                                  TA_N = sum(!is.na(TA_meas)),
+                                                                  
+                                                                  DIC_mean = mean(DIC),
+                                                                  DIC_SD = sd(DIC),
+                                                                  DIC_N = sum(!is.na(DIC)))
+```
+
+
+## Symbiont Density
+Note as of 10 Sept 2025, we know C and D are clones, therefore moving forward, all physiological data with Genotype for either C or D has been combined and re-named as Genotype C. 
+
+```{r Load sym dens data and format}
+# Load data set
+symdens = read_csv("~/SymDens.csv",show_col_types = FALSE)
+
+# Convert date to date format
+symdens$Date <- as.POSIXct(symdens$Date, format = "%m/%d/%Y")
+
+# Add treatment column
+symdens = merge(symdens, tanktreat, by = "Tank", all = T)
+
+# Add Location column
+symdens = merge(symdens, genoloc, by = "Genotype", all = T)
+
+# Make things factors
+symdens$Genotype = as.factor(symdens$Genotype)
+symdens$Coral_ID = as.factor(symdens$Coral_ID)
+symdens$Location = as.factor(symdens$Location)
+symdens$Tank = as.factor(symdens$Tank)
+
+# Re-Order Treatment factor levels
+symdens = symdens %>% mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic"))
+
+# Re-Order Location factor levels
+symdens = symdens %>% mutate(Location = fct_relevel(Location,"Upper", "Middle", "Lower"))
+
+```
+
+```{r FIGURE 2: Plot sym data}
+
+## FIGURE 2: Boxplot by Treatment and Genotype (grouped by Genotype)  
+    symdens %>% ggplot() +
+                geom_boxplot(aes(x = Genotype, y = cells_per_cm2, fill = Treatment, color = Treatment), alpha = 0.7, outlier.alpha = 0) +
+                geom_point(aes(x = Genotype, y = cells_per_cm2, color = Treatment, group = Treatment), position=position_dodge(width = 0.75)) +
+                scale_fill_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+                scale_color_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+                labs(x = "Genotype",y= expression(bold(paste("Symbiont Cell Density (cells "," ",cm^-2,")")))) +
+                theme_bw() + 
+                theme(axis.line = element_line(colour = "black"),
+                      panel.grid.major = element_blank(),
+                      panel.grid.minor = element_blank(),
+                      panel.border = element_blank(),
+                      panel.background = element_blank(),
+                      axis.text.x = element_text(colour="black", size = 14), 
+                      axis.text.y = element_text(colour="black", size = 14),
+                      axis.title.x = element_text(colour="black", size = 14, face = "bold"), 
+                      axis.title.y = element_text(colour="black", size = 14, face = "bold"),
+                      legend.position = "top", legend.direction = "horizontal")
+
+```
+
+```{r Sym Dens Stats - Treatment split into pH and DO}
+library(lme4); library(lmerTest); library(rcompanion)
+
+## 1) Construct full mixed effects model with Tank and Genotype within tank (since C is doubled in each tank)
+  
+      # Construct model
+      sym_lmer1 = lmer(cells_per_cm2 ~ Treat_pH*Treat_DO*Genotype + (1|Tank) + (1|Tank:Genotype), data = symdens)
+  
+      # Get error about one component with variance close to zero, check which random effect is causing this
+      summary(sym_lmer1) #Tank:Genotype is the culprit
+      
+## 2) Construct slightly simpler model without the Genotype as random effect
+      
+    # Make model
+    sym_lmer = lmer(cells_per_cm2 ~ Treat_pH*Treat_DO*Genotype + (1|Tank), data = symdens)
+    
+    # Examine model
+    anova(sym_lmer, type = 3) # Treat_DO:Genotype (p = 0.04)
+    summary(sym_lmer) # Geno F (0.04), Hyp_DO*GenoF (0.04)
+    sym_res = resid(sym_lmer)
+
+    # Table with p-values for random effects of full model
+    ranova(sym_lmer) # for (1|Tank), p = 0.2, but leaving in to account for any potential tank effect
+  
+    # Produce a histogram of the residuals
+      hist(sym_res, main="Sym Density", xlab="Residuals") # somewhat skewed
+      plotNormalHistogram(sym_res)
+  
+    # QQ plots of residuals from lmer model
+      qqnorm(sym_res, ylab="Sample Quantiles for Sym Dens")
+      qqline(sym_res, col="red") # good
+  
+    # Levene Test - homoegeneity of variances
+      library(car)
+      leveneTest(cells_per_cm2 ~ Treatment*Genotype, data = symdens) # p = 0.85, so variances are not signif diff from one another, can proceed
+      
+    # Pairwise contrasts:
+      library(emmeans)
+      
+      # Genotype
+        em_sym_geno = emmeans(sym_lmer, pairwise~Genotype, adjust="Tukey") 
+        em_sym_geno_c = as.data.frame(em_sym_geno$contrasts) # none signif
+      
+      # Treatment
+        em_sym_treat = emmeans(sym_lmer, pairwise~Treat_pH*Treat_DO, adjust="Tukey") 
+        em_sym_treat_c = as.data.frame(em_sym_treat$contrasts) # none signif
+        
+        em_sym_treat_pH = emmeans(sym_lmer, pairwise~Treat_pH, adjust="Tukey") 
+        em_sym_treat_pH_c = as.data.frame(em_sym_treat_pH$contrasts) # none signif
+        
+        em_sym_treat_DO = emmeans(sym_lmer, pairwise~Treat_DO, adjust="Tukey") 
+        em_sym_treat_DO_c = as.data.frame(em_sym_treat_DO$contrasts) # none signif
+        
+      # Treatment*Geno
+        em_sym_treatgeno = emmeans(sym_lmer, pairwise~Treat_pH*Treat_DO*Genotype, adjust="Tukey") 
+        em_sym_treatgeno_c = as.data.frame(em_sym_treatgeno$contrasts) # none signif 
+        
+        em_sym_treatgeno2 = emmeans(sym_lmer, ~Treat_pH*Treat_DO|Genotype) 
+        em_sym_treatgeno2_c = as.data.frame(pairs(em_sym_treatgeno2)) # none signif 
+        
+        em_sym_treatgeno_pH = emmeans(sym_lmer, ~Treat_pH|Genotype, adjust="Tukey") 
+        em_sym_treatgeno_pH_c = as.data.frame(pairs(em_sym_treatgeno_pH)) # E amb-acid signif (p = 0.02) 
+        
+        em_sym_treatgeno_DO = emmeans(sym_lmer, ~Treat_DO|Genotype, adjust="Tukey") 
+        em_sym_treatgeno_DO_c = as.data.frame(pairs(em_sym_treatgeno_DO)) # F (p = 0.05), 
+        
+```
+
+```{r Descriptive Stats}
+
+symdens_stats_ALL = symdens %>% summarize(mean = mean(cells_per_cm2),
+                                            sd = sd(cells_per_cm2),
+                                            min = min(cells_per_cm2),
+                                            max = max(cells_per_cm2))
+```
+
+
+## PAM Data
+```{r Load QC'd data files}
+# PAM - all data
+base::load("~/PAM_qc.rda")
+
+# PAM - pre-sunrise and post-sunset separately
+base::load("~/PAM_AM_qc.rda")
+base::load("~/PAM_PM_qc.rda")
+
+```
+
+```{r FIGURE 1: Plot PAM}
+  
+# Group by day and treatment, average Y values
+pam_means_treat = pam %>% group_by(ExpDay, AMPM, Treatment) %>% summarize(mean_YII = mean(Y),
+                                                                  sd_YII = sd(Y),
+                                                                  se_YII = sd(Y)/sqrt(length((Y))),
+                                                                  numval = length(Y)) # just to make sure averaging right # of pts.
+
+# Plot PAM - Grouped corals into tanks, separated by tank
+  
+pam_A =  pam_means_treat %>%
+    mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic")) %>%
+    ggplot()+
+    geom_errorbar(aes(x = ExpDay, y= mean_YII, ymin = mean_YII-se_YII, ymax = mean_YII+se_YII, 
+                      group = Treatment, color = Treatment), width = 0.3, size = 2)+
+    geom_line(aes(x = ExpDay, y = mean_YII, group = Treatment, color = Treatment), linewidth = 2.5) +
+    geom_point(aes(x = ExpDay, y = mean_YII, group = Treatment, color = Treatment), size = 8) + ylim(0.63, 0.71) +
+    scale_color_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+    facet_wrap(~AMPM) + theme_bw() + labs(x = "Day of Experiment", y = "Yield (Fv/Fm)", color = "Treatment")+
+    theme_clean()+ theme(#grid elements
+                        axis.line = element_line(colour = "black"), # default is gray
+                        #panel.grid.major = element_blank(),
+                        panel.grid.minor = element_blank(),
+                        panel.border = element_blank(),
+                        panel.background = element_blank(),
+                        plot.background = element_blank(),
+                        
+                        #text elements
+                        axis.text.x = element_text(colour="black"), 
+                        axis.text.y = element_text(colour="black"),
+                        axis.text = element_text(size = 16),
+                        axis.title = element_text(size = 16, face = "bold"),
+                        legend.text = element_text(size = 14),
+                        legend.title = element_text(size = 14),
+                        legend.position = "right",
+                        strip.text.x = element_text(size = 14, face = "bold"))
+  
+
+# Group by day and genotype, average Y values
+pam_means_geno = pam %>% group_by(ExpDay, AMPM, Genotype) %>% summarize(mean_YII = mean(Y),
+                                                                  sd_YII = sd(Y),
+                                                                  se_YII = sd(Y)/sqrt(length((Y))),
+                                                                  numval = length(Y)) # just to make sure averaging right # of pts.
+
+# Plot PAM - Grouped corals into tanks, separated by tank
+  
+pam_B =  pam_means_geno %>%
+    ggplot()+
+    geom_errorbar(aes(x = ExpDay, y= mean_YII, ymin = mean_YII-se_YII, ymax = mean_YII+se_YII, 
+                      group = Genotype, color = Genotype), width = .3, size = 2)+
+    geom_line(aes(x = ExpDay, y = mean_YII, group = Genotype, color = Genotype), linewidth = 2.5) +
+    geom_point(aes(x = ExpDay, y = mean_YII, group = Genotype, color = Genotype), size = 8) + 
+    scale_color_manual(values = c("#33a02c","#b2df8a", "#fa4a99", "#8f61c0", "#cab2d6")) + ylim(0.63, 0.71)+
+    facet_wrap(~AMPM) + theme_bw() + labs(x = "Day of Experiment", y = "Yield (Fv/Fm)", color = "Genotype")+
+    theme_clean()+ theme(#grid elements
+                        axis.line = element_line(colour = "black"), # default is gray
+                        #panel.grid.major = element_blank(),
+                        panel.grid.minor = element_blank(),
+                        panel.border = element_blank(),
+                        panel.background = element_blank(),
+                        plot.background = element_blank(),
+                        
+                        #text elements
+                        axis.text.x = element_text(colour="black"), 
+                        axis.text.y = element_text(colour="black"),
+                        axis.text = element_text(size = 16),
+                        axis.title = element_text(size = 16, face = "bold"),
+                        legend.text = element_text(size = 14),
+                        legend.title = element_text(size = 14),
+                        legend.position = "right",
+                        strip.text.x = element_text(size = 14, face = "bold"))
+  
+
+# Combined plot for MS
+pam_A/pam_B
+
+```
+
+
+```{r PAM Data Statistics - combined model}
+
+### Testing Yield for normality and homogeneity of variances
+
+  ## Plot histogram of raw data with normal distribution overlaid
+    plotNormalHistogram(pam$Y)
+    qqnorm(pam$Y) 
+    qqline(pam$Y, col = "red")
+
+  ## Run mixed effects model to generate residuals, and then evaluate normality of residuals
+    lmer_PAM = lmer(Y ~ ExpDay * Treat_DO * Treat_pH * Genotype * AMPM + 
+                            (1 | Coral_ID) + (1 | Coral_ID:ExpDay) + (1 | Tank:Genotype) + (1 | Tank), 
+                            data = pam, na.action = na.exclude)
+    
+    anova(lmer_PAM, type = 3) # ExpDay, Genotype, AMPM, and several interactions signif (ExpDay:AMPM, TreatDO:AMPM, Genotype:AMPM, others)
+    summary(lmer_PAM) # a few signif combos
+    
+      #Table with p values for random effects of full model
+      ranova(lmer_PAM) # (1|Coral_ID) and (1|Coral_ID:ExpDay) is signif, (1|Tank) and (1|Tank:Genotype) are not, keep in to account for any tank effect
+      
+      # Calculate Residuals
+      res_PAM <- resid(lmer_PAM)
+      
+      # Histogram of residuals with normal distribution
+      hist(res_PAM,main="Yield",xlab="Residuals")
+      plotNormalHistogram(res_PAM)
+      
+      # QQplot of residuals for visual inspection
+      qqnorm(res_PAM, ylab="Sample Quantiles for Yield")
+      qqline(res_PAM, col="red")
+      
+      # Run Levene test to evaluate variance
+      leveneTest(Y~ExpDay * Treat_DO * Treat_pH * Genotype * AMPM,data = pam) # p = 0.9763, variances are equal
+    
+      # Pairwise contrasts:
+        # ExpDay
+          em_PAM_day = emmeans(lmer_PAM, pairwise~ExpDay, adjust="Tukey") 
+          em_PAM_day_c = as.data.frame(em_PAM_day$contrasts) # Days 1,5  signif diff from 7-9 // Day 2-4 diff 6-9 // Day 6 diff 8,9 // Day 7 diff Day 9
+        
+        # Genotype
+          em_PAM_geno = emmeans(lmer_PAM, pairwise~Genotype, adjust="Tukey") 
+          em_PAM_geno_c = as.data.frame(em_PAM_geno$contrasts) # A,C diff F
+          
+        # AMPM
+          em_PAM_AMPM = emmeans(lmer_PAM, pairwise~AMPM, adjust="Tukey") 
+          em_PAM_AMPM_c = as.data.frame(em_PAM_AMPM$contrasts) # signif
+          
+        # Treatment
+          em_PAM_treat = emmeans(lmer_PAM, pairwise~Treat_pH*Treat_DO, adjust="Tukey") 
+          em_PAM_treat_c = as.data.frame(em_PAM_treat$contrasts) # none signif
+          
+          em_PAM_treat_pH = emmeans(lmer_PAM, pairwise~Treat_pH, adjust="Tukey") 
+          em_PAM_treat_pH_c = as.data.frame(em_PAM_treat_pH$contrasts) # not signif
+          
+          em_PAM_treat_DO = emmeans(lmer_PAM, pairwise~Treat_DO, adjust="Tukey") 
+          em_PAM_treat_DO_c = as.data.frame(em_PAM_treat_DO$contrasts) # not signif
+          
+        # AMPM Interactions
+          em_PAM_AMPM_treat_DO = emmeans(lmer_PAM, pairwise~AMPM*Treat_DO, adjust="Tukey") 
+          em_PAM_AMPM_treat_DO_c = as.data.frame(em_PAM_AMPM_treat_DO$contrasts) # Ambient DO AM PAM > PM PAM**
+          
+          em_PAM_AMPM_treat_pH = emmeans(lmer_PAM, pairwise~AMPM*Treat_pH, adjust="Tukey") 
+          em_PAM_AMPM_treat_pH_c = as.data.frame(em_PAM_AMPM_treat_pH$contrasts) # Ambient pH AM PAM > PM PAM**
+          
+          em_PAM_AMPM_treat = emmeans(lmer_PAM, pairwise~AMPM*Treat_pH*Treat_DO, adjust="Tukey") 
+          em_PAM_AMPM_treat_c = as.data.frame(em_PAM_AMPM_treat$contrasts) # Acid and Ambient treatments AM > PM**
+          
+          em_PAM_AMPM_ExpDay = emmeans(lmer_PAM, pairwise~AMPM|ExpDay, adjust="Tukey") 
+          em_PAM_AMPM_ExpDay_c = as.data.frame(em_PAM_AMPM_ExpDay$contrasts) # AM > PM on days 6,8,9 **
+          
+          em_PAM_AMPM_Geno = emmeans(lmer_PAM, pairwise~AMPM*Genotype, adjust="Tukey") 
+          em_PAM_AMPM_Geno_c = as.data.frame(em_PAM_AMPM_Geno$contrasts) # A,C: AM > PM 
+          
+          em_PAM_AMPM_TreatDO_ExpDay = emmeans(lmer_PAM, pairwise~Treat_DO*AMPM|ExpDay, adjust="Tukey") 
+          em_PAM_AMPM_TreatDO_ExpDay_c = as.data.frame(em_PAM_AMPM_TreatDO_ExpDay$contrasts) # Ambient AM>PM on days 1,4,8,9 // Hyp AM<PM Day 1, AM>PM day 6
+          
+          em_PAM_AMPM_TreatpH_ExpDay = emmeans(lmer_PAM, pairwise~Treat_pH*AMPM|ExpDay, adjust="Tukey") 
+          em_PAM_AMPM_TreatpH_ExpDay_c = as.data.frame(em_PAM_AMPM_TreatpH_ExpDay$contrasts) # Ambient AM>PM on days 1,4,8,9 // Hyp AM<PM Day 1, AM>PM day 6
+          
+          em_PAM_AMPM_TreatpH_TreatDO_ExpDay = emmeans(lmer_PAM, pairwise~Treat_pH*AMPM*Treat_DO|ExpDay, adjust="Tukey") 
+          em_PAM_AMPM_TreatpH_TreatDO_ExpDay_c = as.data.frame(em_PAM_AMPM_TreatpH_TreatDO_ExpDay$contrasts) # Deoxy_Acidic AMPM Day 1, AM>PM day 6
+          
+```
+
+
+```{r PAM Data Statistics - separate models}
+
+### Testing Yield for normality and homogeneity of variances
+
+  ## Plot histogram of raw data with normal distribution overlaid
+    plotNormalHistogram(pam_AM$Y)
+    qqnorm(pam_AM$Y) 
+    qqline(pam_AM$Y, col = "red")
+    
+    plotNormalHistogram(pam_PM$Y)
+    qqnorm(pam_PM$Y) 
+    qqline(pam_PM$Y, col = "red")
+
+  ## Run mixed effects model to generate residuals, and then evaluate normality of residuals
+    lmer_PAM_AM<-lmer(data=pam_AM,Y~ ExpDay*Treat_DO*Treat_pH*Genotype + (1|Coral_ID)+(1|Tank:Genotype)+(1|Tank), na.action=na.exclude)
+    PAM_AM_res1 <- resid(lmer_PAM_AM)
+    
+    lmer_PAM_PM<-lmer(data=pam_PM,Y~ ExpDay*Treat_DO*Treat_pH*Genotype + (1|Coral_ID)+(1|Tank:Genotype)+(1|Tank), na.action=na.exclude)
+    PAM_PM_res1 <- resid(lmer_PAM_PM)
+
+    # Histogram of residuals with normal distribution
+      hist(PAM_AM_res1,main="AM Yield",xlab="Residuals")
+      plotNormalHistogram(PAM_AM_res1)
+      
+      hist(PAM_PM_res1,main="AM Yield",xlab="Residuals")
+      plotNormalHistogram(PAM_PM_res1)
+    
+    # QQplot of residuals for visual inspection
+      qqnorm(PAM_AM_res1, ylab="Sample Quantiles for AM Yield")
+      qqline(PAM_AM_res1, col="red")
+      
+      qqnorm(PAM_PM_res1, ylab="Sample Quantiles for PM Yield")
+      qqline(PAM_PM_res1, col="red")
+
+#### Run models and generate test statistics
+
+  ### Run the full model with Day, Treatment, Genotype are fixed effects, Tank, ID, and Genotype within Tank (since C has N=2/tank) as random effects.
+    ## Full AM
+    full_AM<-lmer(Y~ExpDay*Treat_DO*Treat_pH*Genotype+(1|Tank)+(1|Coral_ID)+(1|Tank:Genotype), data=pam_AM, na.action=na.exclude)
+    anova(full_AM, type = 3) # ExpDay, Genotype, and ExpDay:Treat_DO signif
+    summary(full_AM) # ExpDay 8 (0.03)
+     
+      #Table with p values for random effects of full model
+      ranova(full_AM) # Both (1|Tank) and (1|Coral_ID) are signif, Tank:Genotype not
+      
+      # Calculate residuals
+      full_AM_res = resid(full_AM)
+      
+      # Histogram of residuals with normal distribution
+      hist(full_AM_res,main="AM Yield",xlab="Residuals")
+      plotNormalHistogram(full_AM_res)
+      
+      # QQplot of residuals for visual inspection
+      qqnorm(full_AM_res, ylab="Sample Quantiles for AM Yield")
+      qqline(full_AM_res, col="red")
+      
+      # Run Levene test to evaluate variance
+      leveneTest(Y~ExpDay*Treat_DO*Treat_pH*Genotype,data = pam_AM) # p = 0.85, so variances are equal
+      
+      # Pairwise contrasts:
+        # ExpDay
+          em_am_day = emmeans(full_AM, pairwise~ExpDay, adjust="Tukey") 
+          em_am_day_c = as.data.frame(em_am_day$contrasts) # Several days signif diff (across genotypes and treatments)
+        
+        # Genotype
+          em_am_geno = emmeans(full_AM, pairwise~Genotype, adjust="Tukey") 
+          em_am_geno_c = as.data.frame(em_am_geno$contrasts) # A-F, C-F signif diff (across all days and treatments)
+          
+        # ExpDay:Treatment (takes a long time to run - see excel spreadsheet)
+          #em_am_daytreat = emmeans(full_AM, pairwise ~ ExpDay*Treat_pH*Treat_DO, adjust = "tukey")
+          #em_am_daytreat_c = as.data.frame(em_am_daytreat$contrasts)
+            # No treatments on same day are signif different (e.g., hyp Day 9 not signif diff than other treatments on Day 9, etc.)
+          
+        # DO Treat | Exp Day
+          em_am_dayDO = emmeans(full_AM, pairwise ~ Treat_DO|ExpDay, adjust = "tukey")
+          em_am_dayDO_c = as.data.frame(em_am_dayDO$contrasts) 
+
+        # Treatment
+          em_am_treat = emmeans(full_AM, pairwise~Treat_pH*Treat_DO, adjust="Tukey") 
+          em_am_treat_c = as.data.frame(em_am_treat$contrasts) # none signif 
+          
+          em_am_treat_pH = emmeans(full_AM, pairwise~Treat_pH, adjust="Tukey") 
+          em_am_treat_pH_c = as.data.frame(em_am_treat_pH$contrasts) # none signif 
+          
+          em_am_treat_DO = emmeans(full_AM, pairwise~Treat_DO, adjust="Tukey") 
+          em_am_treat_DO_c = as.data.frame(em_am_treat_DO$contrasts) # none signif 
+    
+    ## Full PM
+    full_PM<-lmer(Y~ExpDay*Treat_pH*Treat_DO*Genotype+(1|Tank)+(1|Coral_ID)+(1|Tank:Genotype), data=pam_PM, na.action=na.exclude)
+    anova(full_PM, type = 3) # ExpDay, Genotype, and ExpDay:Treat_DO:Treat_pH signif
+    summary(full_PM) # a few signif combos
+    
+      #Table with p values for random effects of full model
+      ranova(full_PM) # (1|Coral_ID) is signif, (1|Tank) and (1|Tank:Genotype) is not, keep in to account for any tank effect
+      
+      # Calculate Residuals
+      res_PM_full <- resid(full_PM)
+      
+      # Histogram of residuals with normal distribution
+      hist(res_PM_full,main="PM Yield",xlab="Residuals")
+      plotNormalHistogram(res_PM_full)
+      
+      # QQplot of residuals for visual inspection
+      qqnorm(res_PM_full, ylab="Sample Quantiles for PM Yield")
+      qqline(res_PM_full, col="red")
+      
+      # Run Levene test to evaluate variance
+      leveneTest(Y~ExpDay*Treat_DO*Treat_pH*Genotype,data = pam_PM) # p = 0.98, variances are equal
+    
+      # Pairwise contrasts:
+        # ExpDay
+          em_pm_day = emmeans(full_PM, pairwise~ExpDay, adjust="Tukey") 
+          em_pm_day_c = as.data.frame(em_pm_day$contrasts) # Days 1,3,4,5 all signif diff from 6-9 // Day 2 diff 7,8,9 // Day 6,7 diff 8,9
+        
+        # Genotype
+          em_pm_geno = emmeans(full_PM, pairwise~Genotype, adjust="Tukey") 
+          em_pm_geno_c = as.data.frame(em_pm_geno$contrasts) # A,B,C diff F // C diff B,E (across all days and treatments)
+          
+        # Treatment
+          em_pm_treat = emmeans(full_PM, pairwise~Treat_pH*Treat_DO, adjust="Tukey") 
+          em_pm_treat_c = as.data.frame(em_pm_treat$contrasts) # none signif
+          
+          em_pm_treat_pH = emmeans(full_PM, pairwise~Treat_pH, adjust="Tukey") 
+          em_pm_treat_pH_c = as.data.frame(em_pm_treat_pH$contrasts) # none signif
+          
+          em_pm_treat_DO = emmeans(full_PM, pairwise~Treat_DO, adjust="Tukey") 
+          em_pm_treat_DO_c = as.data.frame(em_pm_treat_DO$contrasts) # none signif
+        
+        # ExpDay:Treatment (takes a long time to run - see excel spreadsheet)
+          #em_pm_daytreat = emmeans(full_PM, pairwise ~ ExpDay*Treat_pH*Treat_DO, adjust = "tukey")
+          #em_pm_daytreat_c = as.data.frame(em_pm_daytreat$contrasts)
+            # None of treatments on same day are signif different (e.g., hyp Day 9 not signif diff than other treatments on Day 9, etc.)
+
+```
+
+```{r PAM means for MS Results}
+# Yield summary stats - all data
+pam_means_ALL = pam %>% summarize(meanY = mean(Y),
+                                  sdY = sd(Y),
+                                  minY = min(Y),
+                                  maxY = max(Y))
+
+# Yield summary stats (AM/PM separate)
+pam_means_AM_all = pam_AM %>% summarize(meanY = mean(Y),
+                                  sdY = sd(Y),
+                                  minY = min(Y),
+                                  maxY = max(Y))
+
+pam_means_PM_all = pam_PM %>% summarize(meanY = mean(Y),
+                                  sdY = sd(Y),
+                                  minY = min(Y),
+                                  maxY = max(Y))
+
+# Yield summary stats by individual (AM/PM separate) - for GE WGCNA
+pam_means_AM = pam_AM %>% group_by(Coral_ID, Tank, Genotype) %>% 
+                              summarize(meanY = mean(Y))
+
+pam_means_PM = pam_PM %>% group_by(Coral_ID, Tank, Genotype) %>% 
+                              summarize(meanY = mean(Y))
+
+```
+
+
+## Buoyant Weight Data
+
+```{r Load and manipulate data}
+# Load data set
+bw = read_csv("~/BuoyantWeight.csv",show_col_types = FALSE)
+
+# Convert date to date format
+bw$Date <- as.POSIXct(bw$Date, format = "%m/%d/%Y")
+
+# Add column for Start or End factor
+bw$ExpDay = 0
+bw$ExpDay[bw$Date == "2023-04-14 EDT"] = "Start"
+bw$ExpDay[bw$Date == "2023-04-24 EDT"] = "End"
+    
+# Add treatment column
+bw = merge(bw,tanktreat, by = "Tank")
+
+# Make some things factors
+bw$Tank=as.factor(bw$Tank)
+bw$Genotype=as.factor(bw$Genotype)
+bw$Coral_ID=as.factor(bw$Coral_ID)
+bw$ExpDay=as.factor(bw$ExpDay)
+
+# Re-Order Treatment factor levels
+bw = bw %>% mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic"))
+```
+
+```{r Calculate mean BW and dry weights}
+
+## Calculate mean bw and sd bw for all corals at both time points
+  bw = bw %>% group_by(ExpDay,Treatment,Tank,Genotype,Coral_ID) %>% mutate(mean_bw = mean(c(Weight_1,Weight_2,Weight_3),na.rm=T),
+                                                                           sd_bw = sd(c(Weight_1,Weight_2,Weight_3),na.rm=T))
+
+## Calculate seawater density using recorded temperature, recorded salinity, and pressure = 0 dbar
+  library(gsw)
+  # Calculate density
+    # Create pressure variable using depth = pressure in dbar = 0 dbar
+      bw$pres = rep(0,nrow(bw))
+    # Calculate absolute salinity (using lat/lon of Smithsonian Marine Station)
+      bw$SA = gsw_SA_from_SP(bw$Sal,bw$pres,-80.310804,27.460023)
+    # Calculate conservative T
+      bw$CT = gsw_CT_from_t(bw$SA,bw$Temp,bw$pres)
+    # Calculate density (output = kg/m3 --> divide by 1000 to get g/cm3)
+      bw$dens_sw = gsw_rho(bw$SA,bw$CT,bw$pres)/1000
+      
+## Calculate dry weight (weight in air) according to Jokiel et al., 1973
+  # Formula:    weight_air = weight_sw/(1-(density_sw/density_aragonite))     where density_aragonite = 2.93 g/cm3
+    bw$weight_air = bw$mean_bw/(1-(bw$dens_sw/2.93))        
+      
+```
+
+
+```{r Normalize to starting buoyant weight}
+## Buoyant weight calcs (% relative change)
+  # Subtract end weight in air - start weight in air and divide by starting weight in air
+    bw_rel_change = bw %>% 
+                          group_by(Tank,Treatment,Genotype,Coral_ID, Treat_pH, Treat_DO) %>%
+                          summarize(bw_diff_rel = ((weight_air[ExpDay == "End"]-weight_air[ExpDay == "Start"])/ weight_air[ExpDay == "Start"])*100)
+
+## B1 and E2 have anomalous values (B1 change in growth impossibly large and E2 change in growth is negative) - so removing as outliers
+  bw_rel_change = bw_rel_change %>% filter(!Coral_ID == "B1" & !Coral_ID == "E2")
+
+```
+
+
+```{r FIGURE 3 - Change in Relative Growth}
+
+## Group treatments together by genotype and take mean and SD
+  bw_rel_treatgeno = bw_rel_change %>% 
+                      group_by(Treatment,Genotype) %>% 
+                      summarize(mean_diff_rel = mean(bw_diff_rel),
+                                sd_diff_rel = sd(bw_diff_rel))
+
+## Plot data for Fig 3A - Grouped together by treatment, shows each genotype (removed B1 and E2)
+  bw_rel_treatgeno %>% 
+    mutate(Treatment = fct_relevel(Treatment,"Ambient", "Acidic", "Deoxy", "Deoxy_Acidic")) %>%
+    ggplot(aes(x = Genotype, y = mean_diff_rel, color = Treatment, fill = Treatment))+
+    geom_bar(stat = "Identity", alpha = 0.6) + 
+    geom_errorbar(aes(ymin = mean_diff_rel - sd_diff_rel, ymax = mean_diff_rel + sd_diff_rel), width = .5)+
+    labs(x = "Genotype", y = "Relative Growth (%)",color = "Treatment", fill = "Treatment") +
+    scale_color_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+    scale_fill_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+    facet_wrap(~Treatment, ncol = 4) + theme_clean() + theme(#grid elements
+                          axis.line = element_line(colour = "black"), # default is gray
+                          panel.grid.major = element_blank(),
+                          panel.grid.minor = element_blank(),
+                          panel.border = element_blank(),
+                          panel.background = element_blank(),
+                          plot.background = element_blank(),
+                          
+                          #text elements
+                          axis.text.x = element_text(colour="black"), 
+                          axis.text.y = element_text(colour="black"),
+                          axis.text = element_text(size = 16),
+                          axis.title = element_text(size = 16, face = "bold"),
+                          legend.text = element_text(size = 14),
+                          legend.title = element_text(size = 14),
+                          legend.position = "none",
+                          strip.text.x = element_text(size = 14, face = "bold"))
+
+## Box Plots - % change in weight start to end relative to starting weight:
+    # Treatment
+      bw_rel_change %>% 
+        ggplot()+
+        geom_boxplot(aes(x = Treatment, y = bw_diff_rel, color = Treatment, fill = Treatment), alpha = 0.6) +
+        labs(x = "Treatment", y = "Relative Growth (%)", color = "Treatment", fill = "Treatment") +
+        scale_color_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+        scale_fill_manual(values = c("#376795","#aadce0", "#f7aa58", "#e76254"))+
+        theme_clean() + theme(#grid elements
+                              axis.line = element_line(colour = "black"), # default is gray
+                              panel.grid.major = element_blank(),
+                              panel.grid.minor = element_blank(),
+                              panel.border = element_blank(),
+                              panel.background = element_blank(),
+                              plot.background = element_blank(),
+                              
+                              #text elements
+                              axis.text.x = element_text(colour="black"), 
+                              axis.text.y = element_text(colour="black"),
+                              axis.text = element_text(size = 16),
+                              axis.title = element_text(size = 16, face = "bold"),
+                              legend.position = "none",
+                              strip.text.x = element_text(size = 14, face = "bold"))
+      
+    # Genotype
+      bw_rel_change %>% 
+        ggplot()+
+        geom_boxplot(aes(x = Genotype, y = bw_diff_rel, color = Genotype, fill = Genotype), alpha = 0.6) +
+        labs(x = "Genotype", y = "Relative Growth (%)", color = "Treatment", fill = "Treatment") +
+        scale_color_manual(values = c("#33a02c","#b2df8a", "#fa4a99", "#8f61c0", "#cab2d6"))+
+        scale_fill_manual(values = c("#33a02c","#b2df8a", "#fa4a99", "#8f61c0", "#cab2d6"))+
+        theme_clean() + theme(#grid elements
+                              axis.line = element_line(colour = "black"), # default is gray
+                              panel.grid.major = element_blank(),
+                              panel.grid.minor = element_blank(),
+                              panel.border = element_blank(),
+                              panel.background = element_blank(),
+                              plot.background = element_blank(),
+                              
+                              #text elements
+                              axis.text.x = element_text(colour="black"), 
+                              axis.text.y = element_text(colour="black"),
+                              axis.text = element_text(size = 16),
+                              axis.title = element_text(size = 16, face = "bold"),
+                              legend.position = "none",
+                              strip.text.x = element_text(size = 14, face = "bold"))
+
+```
+
+```{r Statistics - Rel Change in BW (% Growth)}
+### Run models and generate test statistics
+    
+  ## Plot histogram of raw data with normal distribution overlaid
+    plotNormalHistogram(bw_rel_change$bw_diff_rel) # good
+    qqp(bw_rel_change$bw_diff_rel,"norm") # two outliers, otherwise good
+  
+  ## Run the full model with Treatment and Genotype as fixed effects, Tank and Tank:Genotype as a random effect
+    lmer_bw = lmer(data = bw_rel_change, bw_diff_rel ~ Treat_pH*Treat_DO*Genotype + (1|Tank) + (1|Tank:Genotype), na.action=na.exclude)
+    anova(lmer_bw, type = 3) # Treat_DO (p < 0.001), Genotype (p < 0.001), and Treat_DO:Genotype (p = 0.006) significant
+    
+    #Table with p values for random effects of full model
+    ranova(lmer_bw) # (1|Tank) (p = 0.09), Tank:Genotype p = 1 (keep in anyway)
+    
+    # Check Residuals
+    bw_res = resid(lmer_bw)
+    
+      # Histogram of residuals with normal distribution
+      hist(bw_res, main="Rel Change Growth", xlab = "Residuals")
+      plotNormalHistogram(bw_res) # pretty normal
+    
+      # QQplot of residuals for visual inspection
+      qqnorm(bw_res, ylab="Sample Quantiles for Relative Growth Rates")
+      qqline(bw_res, col="red") # good
+      
+      # Run Levene test to evaluate variance
+      leveneTest(bw_diff_rel ~ Treat_pH*Treat_DO*Genotype, data = bw_rel_change) # p = 0.97, so variances are equal
+      
+      # Pairwise contrasts:
+        # Treatment
+          em_bw_treat = emmeans(lmer_bw, pairwise~Treat_pH*Treat_DO, adjust="Tukey") 
+          em_bw_treat_c = as.data.frame(em_bw_treat$contrasts) 
+          # Control rel growth signif higher than both Hyp and Hyp_Acid (p = 0.005) but not Acid only
+          
+          em_bw_treatDO = emmeans(lmer_bw, pairwise~Treat_DO, adjust="Tukey") 
+          em_bw_treatDO_c = as.data.frame(em_bw_treatDO$contrasts) 
+          # Control DO treats rel growth signif higher than either Hyp rel growth (p = 0.002)
+          
+          em_bw_treatpH = emmeans(lmer_bw, pairwise~Treat_pH, adjust="Tukey") 
+          em_bw_treatpH_c = as.data.frame(em_bw_treatpH$contrasts) 
+          # No signif diff between pH treats
+        
+        # Genotype
+          em_bw_geno = emmeans(lmer_bw, pairwise~Genotype, adjust="Tukey") 
+          em_bw_geno_c = as.data.frame(em_bw_geno$contrasts) # F has lower relative change in growth than every other genotype
+          
+        # Treatment:Genotype
+          em_bw_treatgeno = emmeans(lmer_bw, pairwise~Genotype|Treat_pH*Treat_DO, adjust="Tukey") 
+          em_bw_treatgeno_c = as.data.frame(em_bw_treatgeno$contrasts) # Some interactions within treat and geno (see spreadsheet)
+          
+          em_bw_treatDOgeno = emmeans(lmer_bw, pairwise~Treat_DO*Genotype, adjust="Tukey") 
+          em_bw_treatDOgeno_c = as.data.frame(em_bw_treatDOgeno$contrasts) # Some interactions btwn treat and geno (see spreadsheet)
+          
+          em_bw_treatpHgeno = emmeans(lmer_bw, pairwise~Treat_pH*Genotype, adjust="Tukey") 
+          em_bw_treatpHgeno_c = as.data.frame(em_bw_treatpHgeno$contrasts) # only diff between F and other geno within treatment
+
+```
+
+
+## Map - Supplemental Fig. 1
+
+Make map using NOAA shapefile
+```{r}
+# Load in shapefile
+library(sf)
+FL = st_read("~/Shoreline_40000_No_Water.shp")
+
+# Load in coral sites (Lat, Lon)
+sites_ACER = read_excel("~/Acer Genotype Collection Locations.xlsx")
+
+# Plot just the Florida Keys + some of lower FL
+ggplot() +
+  geom_sf(data = FL, fill = "gray") + 
+  # ACER points
+  geom_point(data = sites_ACER, aes(x = Longitude, y = Latitude, color = Genotype), size = 5, shape = "circle") +
+  scale_color_manual(values = c("#33a02c","#b2df8a", "#fa4a99","#fb99c5", "#8f61c0", "#cab2d6"))+
+  scale_fill_manual(values = c("#33a02c","#b2df8a", "#fa4a99", "#fb99c5","#8f61c0", "#cab2d6"))+
+  # Nursery point
+  geom_point(aes(x = -81.025600, y = 24.666480), color = "black", size = 5, shape = "square") +
+  # Other attributes
+  xlim(-82.3, -80.2) + ylim(24.4,25.5) + theme_classic() +
+  theme(#grid elements
+        axis.line = element_line(colour = "black"), # default is gray
+        #panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.border = element_blank(),
+        panel.background = element_blank(),
+        plot.background = element_blank(),
+        
+        #text elements
+        axis.text.x = element_text(colour="black"), 
+        axis.text.y = element_text(colour="black"),
+        axis.text = element_text(size = 16),
+        axis.title = element_text(size = 16, face = "bold"),
+        legend.text = element_text(size = 14),
+        legend.title = element_text(size = 14))
+
+```
+

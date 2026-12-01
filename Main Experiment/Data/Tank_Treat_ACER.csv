@@ -1,0 +1,13 @@
+﻿Tank,Treatment,Treat_pH,Treat_DO
+1,Deoxy_Acidic,Acid_pH,Hyp_DO
+2,Deoxy,Amb_pH,Hyp_DO
+3,Deoxy_Acidic,Acid_pH,Hyp_DO
+4,Acidic,Acid_pH,Amb_DO
+5,Deoxy,Amb_pH,Hyp_DO
+6,Ambient,Amb_pH,Amb_DO
+7,Ambient,Amb_pH,Amb_DO
+8,Acidic,Acid_pH,Amb_DO
+9,Deoxy,Amb_pH,Hyp_DO
+10,Acidic,Acid_pH,Amb_DO
+11,Deoxy_Acidic,Acid_pH,Hyp_DO
+12,Ambient,Amb_pH,Amb_DO
